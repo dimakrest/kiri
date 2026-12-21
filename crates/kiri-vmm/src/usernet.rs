@@ -342,6 +342,9 @@ struct NetState {
     udp: HashMap<FlowKey, UdpFlow>,
     icmp: Vec<IcmpFlow>,
     isn_counter: u32,
+    /// Whether the guest's traffic to its gateway, DNS aside, goes to this
+    /// Mac's loopback: the daemon's `KIRI_HOST_LOOPBACK` (#995).
+    gateway_loopback: bool,
 }
 
 impl NetState {
@@ -514,6 +517,11 @@ impl NetState {
         let payload = &udp[8..len];
         if src_port == 68 && dst_port == 67 {
             self.handle_dhcp(payload);
+            return;
+        }
+
+        // KIRI_HOST_LOOPBACK=off: the gateway answers DNS and nothing else (#1527).
+        if dst_ip == GW_IP && dst_port != 53 && !self.gateway_loopback {
             return;
         }
 
@@ -788,6 +796,14 @@ impl NetState {
             oi += olen;
         }
 
+        // KIRI_HOST_LOOPBACK=off: refused, as host.docker.internal is (#1527).
+        if dst_ip == GW_IP && !self.gateway_loopback {
+            self.push_rx(build_tcp_frame(
+                self.guest_mac, dst_ip, dst_port, src_ip, src_port, 0, seq.wrapping_add(1), TCP_RST | TCP_ACK, 0, false, &[],
+            ));
+            return;
+        }
+
         if !self.tcp.contains_key(&key) && self.tcp.len() >= max_flows {
             self.push_rx(build_tcp_frame(
                 self.guest_mac, dst_ip, dst_port, src_ip, src_port, 0, seq.wrapping_add(1), TCP_RST | TCP_ACK, 0, false, &[],
@@ -954,7 +970,9 @@ pub struct NetHost {
 }
 
 impl NetHost {
-    pub fn new(guest_mac: [u8; 6]) -> io::Result<(Arc<Self>, OwnedFd)> {
+    /// `gateway_loopback`: whether the guest's gateway leads to this Mac's
+    /// loopback (the daemon's `KIRI_HOST_LOOPBACK`).
+    pub fn new(guest_mac: [u8; 6], gateway_loopback: bool) -> io::Result<(Arc<Self>, OwnedFd)> {
         let (wake_r, wake_w) = make_wake_pipe()?;
         let host = Arc::new(Self {
             state: Arc::new(Mutex::new(NetState {
@@ -964,6 +982,7 @@ impl NetHost {
                 udp: HashMap::new(),
                 icmp: Vec::new(),
                 isn_counter: 0x1000_0000,
+                gateway_loopback,
             })),
             wake_w,
             stop: Arc::new(AtomicBool::new(false)),
@@ -1139,11 +1158,12 @@ pub struct SocketNat {
 impl SocketNat {
     /// Starts the stack for a guest network card with MAC address `mac`
     /// (`aa:bb:cc:dd:ee:ff`). Returns it and the descriptor for the VM's
-    /// `VZFileHandleNetworkDeviceAttachment`.
-    pub fn start(mac: &str) -> io::Result<(SocketNat, OwnedFd)> {
+    /// `VZFileHandleNetworkDeviceAttachment`. `gateway_loopback` as for
+    /// [`NetHost::new`].
+    pub fn start(mac: &str, gateway_loopback: bool) -> io::Result<(SocketNat, OwnedFd)> {
         let mac = parse_mac(mac)?;
         let (link, vm_end) = SocketLink::pair()?;
-        let (host, wake_r) = NetHost::new(mac)?;
+        let (host, wake_r) = NetHost::new(mac, gateway_loopback)?;
         let worker = spawn_net_worker(Arc::clone(&host), wake_r, link)?;
         Ok((SocketNat { host, worker: Some(worker) }, vm_end))
     }
@@ -1545,7 +1565,7 @@ mod tests {
     #[test]
     fn a_socket_link_carries_frames_both_ways() {
         let mac = [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff];
-        let (nat, vm) = SocketNat::start("aa:bb:cc:dd:ee:ff").unwrap();
+        let (nat, vm) = SocketNat::start("aa:bb:cc:dd:ee:ff", true).unwrap();
         let timeout = libc::timeval { tv_sec: 5, tv_usec: 0 };
         // SAFETY: a valid socket and a timeval-sized option value.
         unsafe {
@@ -1585,6 +1605,7 @@ mod tests {
             udp: HashMap::new(),
             icmp: Vec::new(),
             isn_counter: 1,
+            gateway_loopback: true,
         };
 
         // ARP request for GW_IP -> expects ARP reply
@@ -1653,7 +1674,7 @@ mod tests {
             }
         });
 
-        let (nat, vm) = SocketNat::start("aa:bb:cc:dd:ee:01").unwrap();
+        let (nat, vm) = SocketNat::start("aa:bb:cc:dd:ee:01", true).unwrap();
         let timeout = libc::timeval { tv_sec: 5, tv_usec: 0 };
         unsafe {
             libc::setsockopt(
@@ -1699,6 +1720,7 @@ mod tests {
             udp: HashMap::new(),
             icmp: Vec::new(),
             isn_counter: 1,
+            gateway_loopback: true,
         };
         let (r_fd, w_fd) = make_wake_pipe().unwrap();
         let key = FlowKey { guest_ip: GUEST_IP, guest_port: 50000, remote_ip: GW_IP, remote_port: 8080 };
@@ -1781,6 +1803,7 @@ mod tests {
             udp: HashMap::new(),
             icmp: Vec::new(),
             isn_counter: 1,
+            gateway_loopback: true,
         };
         let (_r_fd, w_fd) = make_wake_pipe().unwrap();
         let key = FlowKey { guest_ip: GUEST_IP, guest_port: 51000, remote_ip: GW_IP, remote_port: 8080 };
@@ -1833,6 +1856,7 @@ mod tests {
             udp: HashMap::new(),
             icmp: Vec::new(),
             isn_counter: 1,
+            gateway_loopback: true,
         };
         let (_r_fd, w_fd) = make_wake_pipe().unwrap();
         let key = FlowKey { guest_ip: GUEST_IP, guest_port: 52000, remote_ip: GW_IP, remote_port: 8080 };
@@ -1873,5 +1897,48 @@ mod tests {
         let win2 = u16::from_be_bytes([retx2[ETH_HLEN + 20 + 14], retx2[ETH_HLEN + 20 + 15]]);
         assert_eq!(win2, 4096, "retransmit must advertise updated live receive window");
         assert_eq!(st.tcp.get(&key).unwrap().last_rx_win, 4096);
+    }
+
+    fn state_with_host_loopback_off() -> NetState {
+        NetState {
+            guest_mac: [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x03],
+            rx_frames: VecDeque::new(),
+            tcp: HashMap::new(),
+            udp: HashMap::new(),
+            icmp: Vec::new(),
+            isn_counter: 1,
+            gateway_loopback: false,
+        }
+    }
+
+    /// `KIRI_HOST_LOOPBACK=off` (#1527): a SYN to the gateway gets a reset, and
+    /// a listener on the Mac's 127.0.0.1 never sees a connection.
+    #[test]
+    fn gateway_tcp_refused_with_host_loopback_off() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let mut st = state_with_host_loopback_off();
+        let syn = build_tcp_frame(GW_MAC, GUEST_IP, 50002, GW_IP, port, 10, 0, TCP_SYN, TCP_RECV_WIN, false, &[]);
+        st.handle_tx_frame(&syn);
+        let rst = st.rx_frames.pop_front().expect("an answer to the SYN");
+        assert_ne!(rst[ETH_HLEN + 20 + 13] & TCP_RST, 0, "expected a reset");
+        assert!(st.tcp.is_empty(), "no flow to the Mac's loopback");
+        thread::sleep(Duration::from_millis(200));
+        assert!(l.accept().is_err(), "the SYN reached a listener on the Mac's 127.0.0.1");
+    }
+
+    /// `KIRI_HOST_LOOPBACK=off` (#1527): a datagram to the gateway, other than
+    /// DNS, is dropped before it reaches a socket on the Mac's 127.0.0.1.
+    #[test]
+    fn gateway_udp_dropped_with_host_loopback_off() {
+        let srv = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        srv.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        let port = srv.local_addr().unwrap().port();
+        let mut st = state_with_host_loopback_off();
+        st.handle_tx_frame(&build_udp_frame(GW_MAC, GUEST_IP, 40002, GW_IP, port, b"ping"));
+        assert!(st.udp.is_empty(), "no flow to the Mac's loopback");
+        let mut buf = [0u8; 16];
+        assert!(srv.recv_from(&mut buf).is_err(), "the datagram reached a socket on the Mac's 127.0.0.1");
     }
 }

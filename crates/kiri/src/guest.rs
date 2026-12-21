@@ -267,6 +267,7 @@ impl Guest {
             rosetta_tag: None,
             nat_mac: None,
             nat_userspace: false,
+            host_loopback: true,
             nested_virtualization: false,
         };
         #[cfg(target_os = "macos")]
@@ -325,6 +326,7 @@ impl Guest {
             disk: if opts.data_disk { Some(data_disk(&dir, opts.disk_gb)?) } else { None },
             nat_mac: if opts.data_disk && (shared_nat || userspace_nat) { Some(mac_address()?) } else { None },
             nat_userspace: userspace_nat,
+            host_loopback: crate::daemon::ports::host_loopback(),
             // The Mac's folders a bind mount may name: /mnt/mac in the guest.
             share: opts.data_disk.then(mac_share),
             rosetta_tag: opts.data_disk.then(|| "rosetta".to_owned()),

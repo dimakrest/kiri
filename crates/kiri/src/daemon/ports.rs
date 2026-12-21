@@ -2626,12 +2626,13 @@ fn dial_loopback(port: u16) -> io::Result<TcpStream> {
 }
 
 /// Whether containers reach this Mac's loopback through `host.docker.internal`
-/// (`host.kiri.internal`, `host-gateway`). On by default, as with Docker
-/// Desktop and OrbStack (#258). `KIRI_HOST_LOOPBACK=off` (or `0`, `false`,
-/// `no`) in the daemon's environment turns it off, for workloads that must
-/// not reach the services listening on 127.0.0.1 and ::1, such as CI jobs
-/// (#995): pf can't stop the engine's own connections there, since macOS
-/// skips lo0 while a VM runs. Read once, when the daemon starts.
+/// (`host.kiri.internal`, `host-gateway`) and, under the userspace NAT, the
+/// VM's gateway (#1527). On by default, as with Docker Desktop and OrbStack
+/// (#258). `KIRI_HOST_LOOPBACK=off` (or `0`, `false`, `no`) in the daemon's
+/// environment turns it off, for workloads that must not reach the services
+/// listening on 127.0.0.1 and ::1, such as CI jobs (#995): pf can't stop the
+/// engine's own connections there, since macOS skips lo0 while a VM runs.
+/// Read once, when the daemon starts.
 pub fn host_loopback() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| host_loopback_from(std::env::var("KIRI_HOST_LOOPBACK").ok().as_deref()))

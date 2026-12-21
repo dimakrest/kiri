@@ -287,7 +287,7 @@ impl HvfVm {
                     let mac = parse_mac(mac_str)?;
                     let net_base = layout.virtio_base + VIRTIO_MMIO_STRIDE * 5;
                     slots.push(VirtioSlot { base: net_base, size: VIRTIO_MMIO_STRIDE, spi: net_intid - 32 });
-                    let (nh, nwake_r) = NetHost::new(mac)?;
+                    let (nh, nwake_r) = NetHost::new(mac, cfg.host_loopback)?;
                     let nm = Arc::new(Mutex::new(VirtioMmio::new(
                         net_base,
                         VIRTIO_MMIO_STRIDE,
@@ -762,6 +762,7 @@ mod tests {
             rosetta_tag: None,
             nat_mac: None,
             nat_userspace: false,
+            host_loopback: true,
             nested_virtualization: true,
         };
         let e = HvfVm::start(cfg).err().expect("refused");

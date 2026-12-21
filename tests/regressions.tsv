@@ -936,3 +936,5 @@ tests/ui/toast-no-overlap-updcard.js	#1500	Corner toasts overlapped the update/r
 tests/ui/linux-mono-font.js	#1500	Linux WebKitGTK resolved ui-monospace through Fontconfig to a proportional font, breaking terminal column alignment for ls and monospace text
 crates/kiri/src/daemon/api.rs::network_remove_error_matches_docker_status	#1519	Deleting a network with active endpoints or a pre-defined network returned HTTP 409 instead of Docker HTTP 403
 bind-no-posix-acl-xattr	#1513	macOS bind mount stored system.posix_acl_* xattrs without setting mode bits, leaving cp -p, cp -a and sed -i files at 0700/0600 instead of falling back to fchmod
+crates/kiri-vmm/src/usernet.rs::gateway_tcp_refused_with_host_loopback_off	#1527	with KIRI_HOST_LOOPBACK=off, a container under the userspace NAT (KIRI_VMM=hvf, KIRI_USERSPACE_NAT=1) still reached TCP services on the Mac's 127.0.0.1 through the VM's gateway, 192.168.64.1
+crates/kiri-vmm/src/usernet.rs::gateway_udp_dropped_with_host_loopback_off	#1527	with KIRI_HOST_LOOPBACK=off, a container under the userspace NAT still reached UDP services on the Mac's 127.0.0.1 through the VM's gateway; only DNS should go there
