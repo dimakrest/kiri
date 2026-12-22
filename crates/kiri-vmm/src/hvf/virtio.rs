@@ -487,32 +487,10 @@ impl VirtioDevice for VirtioBalloon {
             0 => {
                 while let Some(head) = q.pop_avail(mem) {
                     let chain = q.collect_chain(mem, head);
-                    for d in chain {
-                        let count = (d.len as usize) / 4;
-                        let mut buf = vec![0u8; count * 4];
-                        if mem.read_bytes(d.addr, &mut buf).is_ok() {
-                            // Coalesce contiguous 4 KiB PFNs into runs before calling reclaim().
-                            let mut run_start: Option<u64> = None;
-                            let mut run_len: usize = 0;
-                            for c in buf.as_chunks::<4>().0 {
-                                let gpa = (u32::from_le_bytes(*c) as u64) << 12;
-                                match run_start {
-                                    Some(s) if s + (run_len as u64) == gpa => run_len += 4096,
-                                    Some(s) => {
-                                        mem.reclaim(s, run_len);
-                                        run_start = Some(gpa);
-                                        run_len = 4096;
-                                    }
-                                    None => {
-                                        run_start = Some(gpa);
-                                        run_len = 4096;
-                                    }
-                                }
-                            }
-                            if let Some(s) = run_start {
-                                mem.reclaim(s, run_len);
-                            }
-                        }
+                    let pfns =
+                        balloon_request_pfns(&chain, |addr, buf| mem.read_bytes(addr, buf).is_ok());
+                    for (gpa, len) in balloon_runs(pfns) {
+                        mem.reclaim(gpa, len);
                     }
                     q.push_used(mem, head, 0);
                     signaled = true;
@@ -539,5 +517,142 @@ impl VirtioDevice for VirtioBalloon {
             _ => {}
         }
         signaled
+    }
+}
+
+/// Most 4 KiB PFNs read from one inflate request. Linux sends at most 256; the
+/// cap bounds what a guest can make the host allocate.
+const BALLOON_MAX_PFNS: usize = 4096;
+
+/// The PFNs of one inflate request: an array of little-endian u32s that the
+/// device-readable descriptors may split at any byte. A failed read ends the
+/// request, so the bytes around it never form a PFN; a short tail is ignored.
+fn balloon_request_pfns(chain: &[Desc], mut read: impl FnMut(u64, &mut [u8]) -> bool) -> Vec<u32> {
+    let mut bytes = Vec::new();
+    for d in chain {
+        let start = bytes.len();
+        let len = (d.len as usize).min(BALLOON_MAX_PFNS * 4 - start);
+        if len == 0 || d.flags & VRING_DESC_F_WRITE != 0 {
+            continue;
+        }
+        bytes.resize(start + len, 0);
+        if !read(d.addr, &mut bytes[start..]) {
+            bytes.truncate(start);
+            break;
+        }
+    }
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| u32::from_le_bytes(*c))
+        .collect()
+}
+
+/// Joins 4 KiB PFNs into runs of (guest physical address, length in bytes).
+/// Linux lists most of a request's pages in descending order, so sort first.
+fn balloon_runs(mut pfns: Vec<u32>) -> Vec<(u64, usize)> {
+    pfns.sort_unstable();
+    pfns.dedup();
+    pfns.chunk_by(|a, b| a + 1 == *b)
+        .map(|run| (u64::from(run[0]) << 12, run.len() * 4096))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Descending requests used to give back nothing: only ascending PFNs were joined.
+    #[test]
+    fn balloon_runs_join_a_requests_pages_in_any_order() {
+        let runs = |pfns: &[u32]| balloon_runs(pfns.to_vec());
+        let run = |first: u64, pages: usize| (first << 12, pages * 4096);
+        // One request seen in an HVF guest: 534400 down to 534145.
+        let descending: Vec<u32> = (534145..=534400).rev().collect();
+        assert_eq!(runs(&descending), [run(534145, 256)]);
+        assert_eq!(runs(&[8, 9, 10, 11]), [run(8, 4)]);
+        assert_eq!(runs(&[2, 0, 3, 1]), [run(0, 4)]);
+        assert_eq!(runs(&[13, 12, 11, 10, 3, 2, 1, 0]), [run(0, 4), run(10, 4)]);
+        // A repeated page neither splits a run nor counts twice.
+        assert_eq!(runs(&[0, 1, 1, 3]), [run(0, 2), run(3, 1)]);
+        assert_eq!(runs(&[]), []);
+        // Addresses widen before the shift, up to the last PFN.
+        assert_eq!(
+            runs(&[u32::MAX, u32::MAX - 1]),
+            [run(u64::from(u32::MAX) - 1, 2)]
+        );
+    }
+
+    /// Decodes a request of (address, length, flags) descriptors; `guest` is RAM from address 0.
+    fn request_pfns(guest: &[u8], descs: &[(u64, u32, u16)]) -> Vec<u32> {
+        let chain: Vec<Desc> = descs
+            .iter()
+            .map(|&(addr, len, flags)| Desc {
+                addr,
+                len,
+                flags,
+                next: 0,
+            })
+            .collect();
+        balloon_request_pfns(&chain, |addr, buf| {
+            let start = addr as usize;
+            let Some(src) = guest.get(start..start + buf.len()) else {
+                return false;
+            };
+            buf.copy_from_slice(src);
+            true
+        })
+    }
+
+    fn le(pfns: &[u32]) -> Vec<u8> {
+        pfns.iter().flat_map(|p| p.to_le_bytes()).collect()
+    }
+
+    /// Decoding each descriptor on its own could name a page the guest never listed.
+    #[test]
+    fn balloon_request_pfns_decode_the_chain_as_one_array() {
+        let pfns = [0x8000b, 0x8000a, 0x80009, 0x80030, 0x90008];
+        for at in 0..=20 {
+            assert_eq!(
+                request_pfns(&le(&pfns), &[(0, at, 0), (at.into(), 20 - at, 0)]),
+                pfns,
+                "split at byte {at}"
+            );
+        }
+        // Device-writable descriptors are skipped, and so is a short tail.
+        let guest = le(&[5, 4, 9, 3, 7]);
+        assert_eq!(
+            request_pfns(&guest, &[(0, 8, 0), (8, 4, VRING_DESC_F_WRITE), (12, 6, 0)]),
+            [5, 4, 3]
+        );
+        // An empty descriptor is never read, wherever it points.
+        assert_eq!(
+            request_pfns(&guest, &[(0, 4, 0), (1000, 0, 0), (4, 4, 0)]),
+            [5, 4]
+        );
+        // A failed read ends the request, here halfway through the word after 5.
+        assert_eq!(
+            request_pfns(&guest, &[(0, 6, 0), (1000, 2, 0), (6, 6, 0)]),
+            [5]
+        );
+    }
+
+    /// The cap is for the whole chain, so many descriptors can't add up past it.
+    #[test]
+    fn balloon_request_pfns_read_at_most_the_cap_across_the_chain() {
+        let d = Desc {
+            addr: 0,
+            len: 3000 * 4,
+            flags: 0,
+            next: 0,
+        };
+        let mut asked = Vec::new();
+        let pfns = balloon_request_pfns(&[d, d, d], |_, buf| {
+            asked.push(buf.len());
+            true
+        });
+        assert_eq!(pfns.len(), BALLOON_MAX_PFNS);
+        assert_eq!(asked, [3000 * 4, (BALLOON_MAX_PFNS - 3000) * 4]);
     }
 }
