@@ -13,6 +13,12 @@ A log of every merged bug fix in Kiri, newest first, together with any later bug
 
 ## Fixes
 
+### #1570 Networking: connecting a stopped container to its network again succeeds, as with Docker (unreleased)
+- Fixes: #1569 (`network connect` to a network the container was already on answered 409 for a created or exited container too, where Docker succeeds and changes nothing, so Testcontainers `exposeHostPorts` failed)
+- Caused: none known
+- Caused by: -
+- Check: `connect-twice-created`, `crates/kiri/src/daemon/engine.rs::connecting_a_stopped_container_to_its_network_again_changes_nothing`
+
 ### #1329 Guest: retire stalled half-closed relays before the relay worker runs out of descriptors (unreleased)
 - Fixes: no issue (the VM's relay worker retired a TCP/vsock relay only when its peer sent its own FIN, so a client that ACKed our FIN but kept its socket open left two descriptors held in FIN_WAIT2 each; with the inherited 1024 soft limit spent, accepting an egress connection and failing to dial the host closed the client and reset every outbound TCP connection in the VM. A half-closed relay idle for 60s is now retired, the worker raises its soft limit to the hard one, and a session cap keeps new clients in the backlog)
 - Caused: none known

@@ -2973,6 +2973,7 @@ t connect-inspect "na nb" bash -c "$D inspect -f '{{range \$k, \$v := .NetworkSe
 t connect-members "multi" $D network inspect nb -f '{{range .Containers}}{{.Name}}{{end}}'
 t connect-survives-restart "eth1" bash -c "$D restart -t 1 multi >/dev/null && $D exec multi ip -o link"
 code connect-twice 1 $D network connect nb multi
+t connect-twice-created "ok" bash -c "id=\$($D create --network na --network-alias one alpine true) && $D network connect --alias two na \"\$id\" && [ \"\$($D inspect -f '{{range \$k, \$v := .NetworkSettings.Networks}}{{\$k}} {{end}}' \"\$id\")\" = 'na ' ] && $D start -a \"\$id\" && echo ok; [ -n \"\$id\" ] && $D rm -f \"\$id\" >/dev/null 2>&1"
 t disconnect "no-eth1" bash -c "$D network disconnect nb multi && ($D exec multi ip -o link | grep -q eth1 && echo still || echo no-eth1)"
 t disconnect-dns-gone "bad address" $D run --rm --network nb alpine wget -qO- -T 2 http://web2
 t compose-multi-net "PONG" bash -c "d=\$(mktemp -d); printf 'services:\n  db:\n    image: redis:7-alpine\n    networks: [back]\n  app:\n    image: redis:7-alpine\n    command: sh -c \"sleep 1; redis-cli -h db ping; sleep 30\"\n    networks: [front, back]\nnetworks:\n  front: {}\n  back: {}\n' > \$d/compose.yaml; cd \$d && $D compose -p kirinet up -d >/dev/null 2>&1; sleep 3; $D compose -p kirinet logs app; $D compose -p kirinet down >/dev/null 2>&1; rm -rf \$d"

@@ -9270,6 +9270,12 @@ impl Engine {
             let mut st = self.lock();
             let c = st.containers.get_mut(&id).ok_or_else(|| gone(&id))?;
             if (!c.spec.left_all_networks && c.spec.first_network_is(&net.name)) || c.spec.extra_networks.iter().any(|x| x.name == net.name) {
+                // Docker refuses this only for a running container. For any
+                // other it is a success that changes nothing, which
+                // Testcontainers relies on.
+                if c.status != Status::Running {
+                    return Ok(());
+                }
                 return Err(Error::Conflict(format!("endpoint with name {} already exists in network {}", c.name, net.name)));
             }
             let was_left_all = c.spec.left_all_networks;
@@ -15181,6 +15187,42 @@ mod leave_first_network_tests {
         done(engine, dir);
     }
 
+    /// Connecting a container that is not running to a network it is already
+    /// on succeeds and changes nothing, as with Docker: Testcontainers does
+    /// so for its `exposeHostPorts`. A running or paused one is still refused.
+    #[test]
+    fn connecting_a_stopped_container_to_its_network_again_changes_nothing() {
+        let (engine, id, dir) = engine("connect-stopped-again", &[("probe-net", false)]);
+        connect(&engine, "probe-net", &id, &["web"], "10.98.0.10");
+        let again_bridge = || engine.connect("bridge", &id, Vec::new(), String::new(), String::new(), String::new());
+        let again_custom = || engine.connect("probe-net", &id, vec!["other".into()], "10.98.0.20".into(), String::new(), String::new());
+        let (_, events) = engine.subscribe();
+        for status in [Status::Created, Status::Exited] {
+            engine.lock().containers.get_mut(&id).unwrap().status = status;
+            again_bridge().unwrap();
+            again_custom().unwrap();
+            let s = spec(&engine, &id);
+            assert_eq!(s.network_mode, "bridge");
+            assert!(s.aliases.is_empty(), "{:?}", s.aliases);
+            assert_eq!(
+                s.extra_networks
+                    .iter()
+                    .map(|x| (x.name.as_str(), x.aliases.as_slice(), x.ipv4_address.as_str()))
+                    .collect::<Vec<_>>(),
+                [("probe-net", &["web".to_owned()][..], "10.98.0.10")]
+            );
+        }
+        assert_eq!(events.try_iter().filter(|e| e["Type"] == "network").count(), 0);
+        engine.lock().containers.get_mut(&id).unwrap().status = Status::Running;
+        assert!(matches!(again_bridge(), Err(Error::Conflict(_))));
+        assert!(matches!(again_custom(), Err(Error::Conflict(_))));
+        engine.lock().containers.get_mut(&id).unwrap().paused = true;
+        assert!(matches!(again_custom(), Err(Error::Conflict(_))));
+        engine.lock().containers.get_mut(&id).unwrap().paused = false;
+        engine.lock().containers.get_mut(&id).unwrap().status = Status::Exited;
+        done(engine, dir);
+    }
+
     /// `--network none` refuses connecting another network while still on
     /// `none`, allows `docker network disconnect none` (removing `none` so it
     /// can join `bridge`, a custom network, or `none` again), and `--network
@@ -15199,7 +15241,8 @@ mod leave_first_network_tests {
         engine.lock().containers.get_mut(&id).unwrap().spec.network_mode = "none".into();
         assert!(matches!(engine.connect("probe-net", &id, Vec::new(), String::new(), String::new(), String::new()), Err(Error::BadRequest(_))));
         assert!(matches!(engine.connect("bridge", &id, Vec::new(), String::new(), String::new(), String::new()), Err(Error::BadRequest(_))));
-        assert!(matches!(engine.connect("none", &id, Vec::new(), String::new(), String::new(), String::new()), Err(Error::Conflict(_))));
+        // It is on `none` already: nothing to do, as with Docker.
+        engine.connect("none", &id, Vec::new(), String::new(), String::new(), String::new()).unwrap();
 
         engine.disconnect("none", &id).unwrap();
         let s = spec(&engine, &id);
@@ -15313,7 +15356,9 @@ mod leave_first_network_tests {
         let s = spec(&engine, &id);
         assert_eq!(s.network_mode, "probe-net");
         assert_eq!(s.extra_networks.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["bridge"]);
-        assert!(matches!(engine.connect("bridge", &id, Vec::new(), String::new(), String::new(), String::new()), Err(Error::Conflict(_))));
+        // Again, while it is not running: nothing to do, as with Docker.
+        connect(&engine, "bridge", &id, &[], "");
+        assert_eq!(spec(&engine, &id).extra_networks.len(), 1);
         done(engine, dir);
     }
 
