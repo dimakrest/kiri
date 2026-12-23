@@ -14,7 +14,7 @@ const state = () => ({
   quitOn: pressed("data-stopquit", "1"),
 });
 
-prefs.tab = "appearance";
+prefs.tab = "general";
 delete prefs.startAtLogin;
 delete prefs.stopOnQuit;
 show("settings");
@@ -22,7 +22,7 @@ show("settings");
 const items = [];
 for (const [attr, name] of [["data-startlogin", "startAtLogin"], ["data-stopquit", "stopOnQuit"]]) {
   for (const v of ["0", "1"]) {
-    if (seen(document.querySelector(`#content [${attr}="${v}"]`))) items.push(`appearance ${name} ${v}`);
+    if (seen(document.querySelector(`#content [${attr}="${v}"]`))) items.push(`general ${name} ${v}`);
   }
 }
 
@@ -53,7 +53,7 @@ t("toggling Start Kiri at sign-in updates aria-pressed and sends setpref", () =>
 });
 
 t("host prefs event updates or reverts both toggles", () => {
-  kiri.on({ type: "prefs", prefs: { tab: "appearance", startAtLogin: false, stopOnQuit: true } });
+  kiri.on({ type: "prefs", prefs: { tab: "general", startAtLogin: false, stopOnQuit: true } });
   eq(state(), { loginOff: "true", loginOn: "false", quitOff: "false", quitOn: "true" }, "host prefs applied");
 });
 

@@ -28,7 +28,7 @@ t("Settings preserves body scroll on live redraws and resets on tab switch", () 
   body0.scrollTop = 140;
   const kept = body0.scrollTop;
   // Trigger a live update on the same tab (Appearance).
-  kiri.on({ type: "shellpath", supported: true, enabled: true });
+  kiri.on({ type: "fonts", families: ["Inter"], mono: ["Menlo"] });
   const body1 = document.querySelector(".settings-body");
   if (Math.abs(body1.scrollTop - kept) > 1) throw new Error(`same-tab redraw lost scroll (${kept} -> ${body1.scrollTop})`);
   // Switching tabs resets body scroll to 0.

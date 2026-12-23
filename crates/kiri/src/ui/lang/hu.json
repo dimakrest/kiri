@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "Ki: a GPU-t kérő konténerek elutasítva lesznek. Kapcsold be a GPU-k átadásához.",
   "GPU access": "GPU-hozzáférés",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "A GPU-átadáshoz Apple Silicon szükséges macOS-en, WSL2 Windowson, vagy CDI-képes GPU Linuxon.",
-  "Filter GPU containers ({devices})": "GPU-konténerek szűrése ({devices})"
+  "Filter GPU containers ({devices})": "GPU-konténerek szűrése ({devices})",
+  "General": "Általános"
 }

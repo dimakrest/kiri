@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "Išjungta: konteineriai, kurie prašo GPU, atmetami. Įjunkite, kad perduotumėte GPU.",
   "GPU access": "GPU prieiga",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "GPU perdavimui reikalingas Apple Silicon sistemoje macOS, WSL2 sistemoje Windows arba CDI palaikantis GPU sistemoje Linux.",
-  "Filter GPU containers ({devices})": "Filtruoti GPU konteinerius ({devices})"
+  "Filter GPU containers ({devices})": "Filtruoti GPU konteinerius ({devices})",
+  "General": "Bendra"
 }

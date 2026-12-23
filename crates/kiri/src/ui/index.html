@@ -3493,7 +3493,7 @@ const alertIco = (kind) => `<svg class="ico ${kind}" viewBox="0 0 256 256" aria-
 const copyBtn = (value, what) => `<button class="copy" data-copy="${esc(value)}" title="${tr("Copy {what}", { what: tr(what) })}" aria-label="${tr("Copy {what}", { what: tr(what) })}"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="${PH.copy}"/></svg></button>`;
 
 /* Settings: the fonts and text size, applied to the whole window. */
-const prefs = { font: "System", mono: "System Mono", scale: 1, tab: "appearance", theme: "dark", accent: "blue", composeVars: false };
+const prefs = { font: "System", mono: "System Mono", scale: 1, tab: "general", theme: "dark", accent: "blue", composeVars: false };
 /* Accents; Kiri's own blue first. */
 const ACCENTS = [["blue", "Blue", "#0D6EFD"], ["purple", "Purple", "#8C6EF5"], ["orange", "Orange", "#F58228"], ["teal", "Teal", "#14B4A5"], ["pink", "Pink", "#EC408C"], ["green", "Green", "#28AA5A"]];
 /* i18n */ void [tr("Blue"), tr("Purple"), tr("Orange"), tr("Teal"), tr("Pink"), tr("Green")];
@@ -6001,7 +6001,31 @@ function clearGpuChecked() {
 }
 
 function renderSettings() {
-  const tab = (id, icon, label) => `<button data-stab="${id}" aria-current="${prefs.tab === id}"><svg class="i" viewBox="0 0 256 256"><path d="${PH[icon]}"/></svg>${label}</button>`;
+  const curTab = prefs.tab || "general";
+  const tab = (id, icon, label) => `<button data-stab="${id}" aria-current="${curTab === id}"><svg class="i" viewBox="0 0 256 256"><path d="${PH[icon]}"/></svg>${label}</button>`;
+  const generalPane = () => {
+    const sysName = LANGS.find(([id]) => id === resolveLang("system"))?.[1] || "English";
+    const startAtLogin = prefs.startAtLogin ?? !LINUX;
+    const stopOnQuit = prefs.stopOnQuit === true;
+    const pluginsEnabled = prefs.pluginsEnabled === true;
+    return `<div class="pane"><h3>${tr("General")}</h3>
+    <div class="pref"><span class="t" id="pref-lang-t">${tr("Language")}</span><span class="d">${tr("Follow {os} (now {lang}), or always use one language.", { os: OS, lang: sysName })}</span>
+      ${langButton(sysName)}
+      <select id="pref-lang" class="lsrc" aria-label="${tr("Language")}" aria-hidden="true" tabindex="-1" inert>${[["system", `${tr("System")} (${sysName})`], ...LANGS].map(([v, l]) => `<option value="${v}"${(prefs.lang || "system") === v ? " selected" : ""}${v === "system" ? "" : ` lang="${v}"`}>${l}</option>`).join("")}</select></div>
+    <div class="pref"><span class="t">${tr("Closing the window")}</span><span class="d">${prefs.closeButton === "close"
+      ? tr("Close: the memory the window uses is freed. It takes a moment to open again, and open terminals end.")
+      : tr("Hide: the window stays ready and opens again at once.")}</span>
+      <div class="seg" role="group" aria-label="${tr("Closing the window")}"><button data-closebtn="hide" aria-pressed="${prefs.closeButton !== "close"}">${tr("Hide")}</button><button data-closebtn="close" aria-pressed="${prefs.closeButton === "close"}">${tr("Close")}</button></div></div>
+    <div class="pref"><span class="t">${tr("Start Kiri at sign-in")}</span><span class="d">${tr("Start Kiri in the background when you sign in.")}</span>
+      ${offOn("data-startlogin", startAtLogin, tr("Start Kiri at sign-in"))}</div>
+    <div class="pref"><span class="t">${tr("Stop the engine when Kiri quits")}</span><span class="d">${tr("Quitting Kiri stops running containers and the engine. Opening Kiri starts it again.")}</span>
+      ${offOn("data-stopquit", stopOnQuit, tr("Stop the engine when Kiri quits"))}</div>
+    ${ui.shellPath && ui.shellPath.supported !== false ? `<div class="pref"><span class="t">${tr("Command-line tools in shell")}</span><span class="d">${tr("Add {bin} to {zshrc} and {zprofile} so {docker}, {kubectl} and {kiri} work in new terminals.", { bin: '<span class="mono">~/.kiri/bin</span>', zshrc: '<span class="mono">.zshrc</span>', zprofile: '<span class="mono">.zprofile</span>', docker: '<span class="mono">docker</span>', kubectl: '<span class="mono">kubectl</span>', kiri: '<span class="mono">kiri</span>' })}</span>
+      ${offOn("data-shellpath", !!ui.shellPath.enabled, tr("Command-line tools in shell"), { disabled: !!ui.shellPathBusy })}</div>` : ""}
+    <div class="pref"><span class="t">${tr("Plugins")}<span class="tag beta">${tr("Closed beta")}</span></span><span class="d">${tr("Plugins are in closed beta testing. Turn this on to show Plugins in Settings and use installed plugins. If anything breaks, please report it.")} <button class="link" data-open-site="${FEEDBACK_URL}?title=${encodeURIComponent("Plugins: ")}">${tr("Report a problem")}</button></span>
+      ${offOn("data-plugins-enabled", pluginsEnabled, tr("Plugins"))}</div>
+  </div>`;
+  };
   const appearancePane = () => {
     const opts = (list, current, system) => {
       const memo = optsMemo[system];
@@ -6020,10 +6044,6 @@ function renderSettings() {
         <rect x="44" y="30.5" width="84" height="9" rx="2" fill="${accent}" fill-opacity=".14"/>${rows}<rect x="106" y="62" width="20" height="6" rx="2" fill="${accent}"/></svg>`;
     };
     const inUse = darkNow();
-    const sysName = LANGS.find(([id]) => id === resolveLang("system"))?.[1] || "English";
-    const startAtLogin = prefs.startAtLogin ?? !LINUX;
-    const stopOnQuit = prefs.stopOnQuit === true;
-    const pluginsEnabled = prefs.pluginsEnabled === true;
     const fontPx = Math.max(FONT_FS.min, Math.min(FONT_FS.max, Math.round(Number(prefs.fontSize) || FONT_FS.def)));
     const curScale = SIZES.reduce((best, z) => (Math.abs(z - (prefs.scale || 1)) < Math.abs(best - (prefs.scale || 1)) ? z : best), 1);
     const logPx = Math.max(LOG_FS.min, Math.min(LOG_FS.max, Math.round(Number(prefs.logSize) || LOG_FS.def)));
@@ -6031,9 +6051,6 @@ function renderSettings() {
       .map((n) => `<option value="${n}"${n === cur ? " selected" : ""}${n === def ? ' data-def="1"' : ""}>${n}px</option>`).join("");
     const zoomOpts = SIZES.map((z) => `<option value="${z}"${z === curScale ? " selected" : ""}${z === 1 ? ' data-def="1"' : ""}>${Math.round(z * 100)}%</option>`).join("");
     return `<div class="pane"><h3>${tr("Appearance")}</h3>
-    <div class="pref"><span class="t" id="pref-lang-t">${tr("Language")}</span><span class="d">${tr("Follow {os} (now {lang}), or always use one language.", { os: OS, lang: sysName })}</span>
-      ${langButton(sysName)}
-      <select id="pref-lang" class="lsrc" aria-label="${tr("Language")}" aria-hidden="true" tabindex="-1" inert>${[["system", `${tr("System")} (${sysName})`], ...LANGS].map(([v, l]) => `<option value="${v}"${(prefs.lang || "system") === v ? " selected" : ""}${v === "system" ? "" : ` lang="${v}"`}>${l}</option>`).join("")}</select></div>
     <div class="pref"><span class="t">${tr("Theme")}</span><span class="d">${tr("Follow {os}, or always use the dark or light theme.", { os: OS })}</span>
       <div class="seg" role="group" aria-label="${tr("Theme")}">${[["system", tr("System")], ["dark", tr("Dark")], ["light", tr("Light")]].map(([v, l]) => `<button data-theme-pick="${v}" aria-pressed="${prefs.theme === v}">${l}</button>`).join("")}</div></div>
     <div class="themes">${[[false, tr("Light")], [true, tr("Dark")]].map(([dark, l]) => `<button class="tcard" data-theme-pick="${dark ? "dark" : "light"}" aria-pressed="${inUse === dark}">${mini(dark)}<span>${l}${inUse === dark ? ` <em>${tr("In use")}</em>` : ""}</span></button>`).join("")}</div>
@@ -6049,19 +6066,7 @@ function renderSettings() {
       <select id="pref-logsize" class="ss-num" aria-label="${tr("Log font size")}">${pxOpts(LOG_FS.min, LOG_FS.max, logPx, LOG_FS.def)}</select></div>
     <div class="pref"><span class="t">${tr("Zoom")}</span><span class="d">${tr("Everything in the window.")}</span>
       <select id="pref-scale" class="ss-num" aria-label="${tr("Zoom")}">${zoomOpts}</select></div>
-    <div class="pref"><span class="t">${tr("Closing the window")}</span><span class="d">${prefs.closeButton === "close"
-      ? tr("Close: the memory the window uses is freed. It takes a moment to open again, and open terminals end.")
-      : tr("Hide: the window stays ready and opens again at once.")}</span>
-      <div class="seg" role="group" aria-label="${tr("Closing the window")}"><button data-closebtn="hide" aria-pressed="${prefs.closeButton !== "close"}">${tr("Hide")}</button><button data-closebtn="close" aria-pressed="${prefs.closeButton === "close"}">${tr("Close")}</button></div></div>
     <div class="preview"><div class="p-title">web · nginx:alpine</div><div>Up 3 minutes · 26.3 MB · localhost:8080 → 80</div><div class="p-mono">ef9a6e2b45c2  docker run -p 8080:80 nginx</div></div>
-    <div class="pref"><span class="t">${tr("Start Kiri at sign-in")}</span><span class="d">${tr("Start Kiri in the background when you sign in.")}</span>
-      ${offOn("data-startlogin", startAtLogin, tr("Start Kiri at sign-in"))}</div>
-    <div class="pref"><span class="t">${tr("Stop the engine when Kiri quits")}</span><span class="d">${tr("Quitting Kiri stops running containers and the engine. Opening Kiri starts it again.")}</span>
-      ${offOn("data-stopquit", stopOnQuit, tr("Stop the engine when Kiri quits"))}</div>
-    ${ui.shellPath && ui.shellPath.supported !== false ? `<div class="pref"><span class="t">${tr("Command-line tools in shell")}</span><span class="d">${tr("Add {bin} to {zshrc} and {zprofile} so {docker}, {kubectl} and {kiri} work in new terminals.", { bin: '<span class="mono">~/.kiri/bin</span>', zshrc: '<span class="mono">.zshrc</span>', zprofile: '<span class="mono">.zprofile</span>', docker: '<span class="mono">docker</span>', kubectl: '<span class="mono">kubectl</span>', kiri: '<span class="mono">kiri</span>' })}</span>
-      ${offOn("data-shellpath", !!ui.shellPath.enabled, tr("Command-line tools in shell"), { disabled: !!ui.shellPathBusy })}</div>` : ""}
-    <div class="pref"><span class="t">${tr("Plugins")}<span class="tag beta">${tr("Closed beta")}</span></span><span class="d">${tr("Plugins are in closed beta testing. Turn this on to show Plugins in Settings and use installed plugins. If anything breaks, please report it.")} <button class="link" data-open-site="${FEEDBACK_URL}?title=${encodeURIComponent("Plugins: ")}">${tr("Report a problem")}</button></span>
-      ${offOn("data-plugins-enabled", pluginsEnabled, tr("Plugins"))}</div>
   </div>`;
   };
   const domainsPane = () => {
@@ -6307,8 +6312,8 @@ function renderSettings() {
       <p class="muted">${tr("{cmd} shows the same report in a terminal. Changes apply at once; running containers keep the GPU they started with.", { cmd: mono("kiri gpu status") })}</p>
     </div>`;
   };
-  const body = prefs.tab === "diagnostics" ? diagPane() : prefs.tab === "about" ? aboutPane() : prefs.tab === "domains" ? domainsPane() : prefs.tab === "resources" ? `<div class="panes">${enginePane()}${resourcesPane()}${wslPane()}</div>` : prefs.tab === "gpu" ? gpuPane() : prefs.tab === "storage" ? storagePane() : prefs.tab === "network" ? networkPane() : prefs.tab === "builds" ? buildsPane() : prefs.tab === "registries" ? `<div class="panes">${loginsOn() ? registriesPane() : ""}${regListPane("insecure")}${regListPane("mirrors")}</div>` : prefs.tab === "kubernetes" ? kubernetesPane() : prefs.tab === "import" ? importPane() : appearancePane();
-  const html = `<div class="settings"><div class="tabs">${tab("appearance", "textaa", tr("Appearance"))}${tab("resources", "stack", tr("Resources"))}${tab("gpu", "circuitry", `GPU<span class="tag beta">${tr("Beta")}</span>`)}${tab("storage", "harddrive", tr("Storage"))}${tab("network", "globe", tr("Network"))}${tab("builds", "hammer", tr("Builds"))}${tab("registries", "lock", tr("Registries"))}${tab("kubernetes", "pods", "Kubernetes")}${tab("import", "stack", tr("Import"))}${tab("domains", "network", tr("Domains"))}${tab("diagnostics", "bug", tr("Diagnostics"))}${tab("about", "info", tr("About"))}</div>
+  const body = curTab === "diagnostics" ? diagPane() : curTab === "about" ? aboutPane() : curTab === "domains" ? domainsPane() : curTab === "resources" ? `<div class="panes">${enginePane()}${resourcesPane()}${wslPane()}</div>` : curTab === "gpu" ? gpuPane() : curTab === "storage" ? storagePane() : curTab === "network" ? networkPane() : curTab === "builds" ? buildsPane() : curTab === "registries" ? `<div class="panes">${loginsOn() ? registriesPane() : ""}${regListPane("insecure")}${regListPane("mirrors")}</div>` : curTab === "kubernetes" ? kubernetesPane() : curTab === "import" ? importPane() : curTab === "appearance" ? appearancePane() : generalPane();
+  const html = `<div class="settings"><div class="tabs">${tab("general", "sliders", tr("General"))}${tab("appearance", "textaa", tr("Appearance"))}${tab("resources", "stack", tr("Resources"))}${tab("gpu", "circuitry", `GPU<span class="tag beta">${tr("Beta")}</span>`)}${tab("storage", "harddrive", tr("Storage"))}${tab("network", "globe", tr("Network"))}${tab("builds", "hammer", tr("Builds"))}${tab("registries", "lock", tr("Registries"))}${tab("kubernetes", "pods", "Kubernetes")}${tab("import", "stack", tr("Import"))}${tab("domains", "network", tr("Domains"))}${tab("diagnostics", "bug", tr("Diagnostics"))}${tab("about", "info", tr("About"))}</div>
     <div class="settings-body">${body}</div></div>`;
   // The container lists arrive every few seconds; rebuilding an unchanged page
   // closes an open menu. The font menus list names in the interface font: an
@@ -11370,7 +11375,7 @@ $("content").addEventListener("click", (ev) => {
   else if ((el = t("[data-g]"))) projectAsk(el.dataset.project, el.dataset.g);
   else if ((el = t("[data-group]"))) toggleGroup(el);
   else if (composeClick(t)) {}
-  else if ((el = t("[data-stab]"))) { prefs.tab = el.dataset.stab; if (prefs.tab === "about") { send("about"); send("nativebuild"); } if (prefs.tab === "gpu") { clearGpuChecked(); send("gpu"); } if (prefs.tab === "storage") { send("storage"); send("diskusage"); } if (prefs.tab === "network") { send("proxy"); send("dockersock"); send("vmnet"); } if (prefs.tab === "builds") { send("buildwith"); send("buildersettings"); send("nativebuild"); send("diskusage"); } if (prefs.tab === "appearance") send("shellpath"); if (prefs.tab === "registries") { send("logins"); send("registryconfig"); } if (prefs.tab === "diagnostics") diagOpen(); render(); }
+  else if ((el = t("[data-stab]"))) { prefs.tab = el.dataset.stab; if (prefs.tab === "about") { send("about"); send("nativebuild"); } if (prefs.tab === "gpu") { clearGpuChecked(); send("gpu"); } if (prefs.tab === "storage") { send("storage"); send("diskusage"); } if (prefs.tab === "network") { send("proxy"); send("dockersock"); send("vmnet"); } if (prefs.tab === "builds") { send("buildwith"); send("buildersettings"); send("nativebuild"); send("diskusage"); } if (prefs.tab === "general") send("shellpath"); if (prefs.tab === "registries") { send("logins"); send("registryconfig"); } if (prefs.tab === "diagnostics") diagOpen(); render(); }
   else if (t("[data-rowgpu]")) {
     ev.stopPropagation();
     if (ui.view === "containers" || (ui.view === "compose" && !cmp.open)) {

@@ -6,7 +6,7 @@
 // and then it says itself on hover.
 const R = [];
 const t = (name, fn) => { try { fn(); R.push("PASS " + name); } catch (e) { R.push("FAIL " + name + ": " + e.message); } };
-const pick = (lang) => { show("settings"); document.querySelector('[data-stab="appearance"]').click(); const sel = document.getElementById("pref-lang"); sel.value = lang; sel.dispatchEvent(new Event("change")); };
+const pick = (lang) => { show("settings"); document.querySelector('[data-stab="general"]').click(); const sel = document.getElementById("pref-lang"); sel.value = lang; sel.dispatchEvent(new Event("change")); };
 const langs = LANGS.map(([id]) => id);
 const STATES = ["stopped", "booting", "running", "stopping"];
 const reading = () => kiri.on({ type: "vm", awake: true, used_mib: 12698, target_mib: 13000, ceiling_mib: 65536, running: 128, cpus: 16, cpu_pct: 100 });

@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "خاموش: درخواست کانتینرها برای GPU رد می‌شود. برای عبور دادن GPUها آن را روشن کنید.",
   "GPU access": "دسترسی به GPU",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "عبور مستقیم GPU به Apple Silicon در macOS، به WSL2 در Windows یا به یک GPU سازگار با CDI در Linux نیاز دارد.",
-  "Filter GPU containers ({devices})": "فیلتر کانتینرهای GPU ({devices})"
+  "Filter GPU containers ({devices})": "فیلتر کانتینرهای GPU ({devices})",
+  "General": "عمومی"
 }

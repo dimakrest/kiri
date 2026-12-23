@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "Tắt: các container yêu cầu GPU sẽ bị từ chối. Bật để truyền thẳng GPU.",
   "GPU access": "Quyền truy cập GPU",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "Truyền thẳng GPU yêu cầu Apple Silicon trên macOS, WSL2 trên Windows hoặc GPU hỗ trợ CDI trên Linux.",
-  "Filter GPU containers ({devices})": "Lọc container có GPU ({devices})"
+  "Filter GPU containers ({devices})": "Lọc container có GPU ({devices})",
+  "General": "Chung"
 }

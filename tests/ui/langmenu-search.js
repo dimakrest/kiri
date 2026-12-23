@@ -21,7 +21,7 @@ const L_active = () => document.getElementById(lq().getAttribute("aria-activedes
 const L_saved = () => sent.filter((m) => m.type === "setpref" && m.name === "lang").at(-1)?.value;
 const L_box = (el) => el.getBoundingClientRect();
 const L_need = (ok, msg) => { if (!ok) throw new Error(msg); };
-const L_goto = () => { show("settings"); document.querySelector('[data-stab="appearance"]').click(); };
+const L_goto = () => { show("settings"); document.querySelector('[data-stab="general"]').click(); };
 const L_open = () => { if (!lpop()) lbtn().click(); L_need(lpop(), "the list didn't open"); };
 const L_shut = () => { while (lpop()) L_kd(lq(), "Escape"); };
 const L_inView = (r) => { const l = L_box(llist()), b = L_box(r); return b.top >= l.top - 1 && b.bottom <= l.bottom + 1; };
@@ -141,7 +141,7 @@ t("Enter picks: saved, the menu's value set, the window in that language, closed
   L_need(L_saved() === "de" && prefs.lang === "de", "saved " + L_saved());
   L_need(lsel().value === "de", "select is " + lsel().value);
   L_need(!lpop() && document.activeElement === lbtn(), "not closed to the button");
-  L_need(document.documentElement.lang === "de" && tr("Appearance") !== "Appearance" && document.querySelector("#content .pane h3").textContent === tr("Appearance"), "window isn't in German");
+  L_need(document.documentElement.lang === "de" && tr("General") !== "General" && document.querySelector("#content .pane h3").textContent === tr("General"), "window isn't in German");
   L_need(lbtn().textContent.trim() === "Deutsch", "button reads " + lbtn().textContent);
   L_open();
   L_need(lrows().find((r) => r.dataset.lang === "de").getAttribute("aria-selected") === "true" && L_active() === "de", "Deutsch not ticked on reopening");

@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "關閉：拒絕請求 GPU 的容器。開啟以啟用 GPU 直通。",
   "GPU access": "GPU 存取",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "GPU 直通需要 macOS 上的 Apple Silicon、Windows 上的 WSL2，或 Linux 上支援 CDI 的 GPU。",
-  "Filter GPU containers ({devices})": "篩選 GPU 容器（{devices}）"
+  "Filter GPU containers ({devices})": "篩選 GPU 容器（{devices}）",
+  "General": "一般"
 }

@@ -176,7 +176,7 @@ t("the language step's rows read from the right", () => {
 });
 t("English again from Settings: left to right, as before", () => {
   show("settings");
-  document.querySelector('[data-stab="appearance"]').click();
+  document.querySelector('[data-stab="general"]').click();
   const sel = document.getElementById("pref-lang"); sel.value = "en"; sel.dispatchEvent(new Event("change"));
   const root = document.documentElement;
   if (root.lang !== "en" || root.dir !== "ltr") throw new Error(`lang ${root.lang}, dir ${root.dir}`);

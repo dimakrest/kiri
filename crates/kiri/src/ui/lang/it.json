@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "Inattivo: i container che richiedono una GPU vengono rifiutati. Attivalo per passare le GPU.",
   "GPU access": "Accesso GPU",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "Il passthrough GPU richiede Apple Silicon su macOS, WSL2 su Windows o una GPU compatibile con CDI su Linux.",
-  "Filter GPU containers ({devices})": "Filtra container GPU ({devices})"
+  "Filter GPU containers ({devices})": "Filtra container GPU ({devices})",
+  "General": "Generale"
 }

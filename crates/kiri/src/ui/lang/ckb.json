@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "کوژاوە: ئەو کۆنتەینەرانەی داوای GPU دەکەن ڕەت دەکرێنەوە. دایبگیرسێنە بۆ تێپەڕاندنی GPU کان.",
   "GPU access": "دەستگەیشتن بە GPU",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "تێپەڕاندنی GPU پێویستی بە Apple Silicon لەسەر macOS، WSL2 لەسەر Windows، یان GPU ی پشتگیریکەری CDI لەسەر Linux هەیە.",
-  "Filter GPU containers ({devices})": "فلتەرکردنی کۆنتەینەرەکانی GPU ({devices})"
+  "Filter GPU containers ({devices})": "فلتەرکردنی کۆنتەینەرەکانی GPU ({devices})",
+  "General": "گشتی"
 }

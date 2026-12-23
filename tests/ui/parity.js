@@ -28,8 +28,10 @@ for (const b of document.querySelectorAll("[data-imgtab]")) if (seen(b)) items.p
 kiri.on({ type: "usb", can: "attach", devices: [{ key: "k", name: "Zigbee", id: "10c4:ea60", speed: "full", state: "host", path: "" }] });
 show("usb");
 for (const th of document.querySelectorAll("#content thead th")) { const h = th.textContent.trim(); if (h) items.push(`column usb: ${h}`); }
-prefs.tab = "appearance"; show("settings");
+prefs.tab = "general"; show("settings");
 for (const b of document.querySelectorAll("[data-stab]")) items.push(`settings ${b.dataset.stab}`);
+for (const el of document.querySelectorAll(".settings .pref > .t")) if (seen(el)) items.push(`setting general: ${el.textContent.trim()}`);
+prefs.tab = "appearance"; show("settings");
 for (const el of document.querySelectorAll(".settings .pref > .t")) if (seen(el)) items.push(`setting appearance: ${el.textContent.trim()}`);
 prefs.tab = "network";
 kiri.on({ type: "status", version: "0.1.4", dev: false, share: true, app: "Kiri", ours: "kiri", context: "kiri", pinned: null });

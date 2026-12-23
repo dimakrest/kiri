@@ -605,7 +605,7 @@ window.open = origOpen;
 
 // Turning Plugins back off hides the Settings tab, status notes and pinned sidebar rows.
 show("settings");
-document.querySelector('[data-stab="appearance"]')?.click();
+document.querySelector('[data-stab="general"]')?.click();
 await tick();
 document.querySelector('[data-plugins-enabled="0"]')?.click();
 await tick();

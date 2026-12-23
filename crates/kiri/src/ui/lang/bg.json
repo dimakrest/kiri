@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "Изкл.: контейнерите, които заявяват GPU, се отказват. Включете го, за да препращате GPU.",
   "GPU access": "Достъп до GPU",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "GPU препращането изисква Apple Silicon под macOS, WSL2 под Windows или GPU с поддръжка на CDI под Linux.",
-  "Filter GPU containers ({devices})": "Филтриране на GPU контейнери ({devices})"
+  "Filter GPU containers ({devices})": "Филтриране на GPU контейнери ({devices})",
+  "General": "Общи"
 }

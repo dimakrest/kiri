@@ -157,8 +157,8 @@ t("Kubernetes: Cluster section exposes k3s version, extra server flags, and star
   if (!man) throw new Error("Open folder did not send k8s manifests action");
 });
 
-t("Appearance & About: shell PATH toggle and Uninstall Kiri confirmation", () => {
-  document.querySelector('[data-stab="appearance"]').click();
+t("General & About: shell PATH toggle and Uninstall Kiri confirmation", () => {
+  document.querySelector('[data-stab="general"]').click();
   kiri.on({ type: "shellpath", supported: true, enabled: true });
   const shOff = document.querySelector('[data-shellpath="0"]');
   const shOn = document.querySelector('[data-shellpath="1"]');

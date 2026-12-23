@@ -9,7 +9,7 @@ const t = (name, fn) => { try { fn(); R.push("PASS " + name); } catch (e) { R.pu
 // become "live 1 s", which is no difference between the languages.
 { const now = Date.now(); Date.now = () => now; }
 ui.images.push({ Id: "sha256:" + "ab".repeat(32), RepoTags: ["nginx:alpine"], Size: 5e7, Created: Date.now() / 1000 - 86400 });
-const pick = (lang) => { show("settings"); document.querySelector('[data-stab="appearance"]').click(); const sel = document.getElementById("pref-lang"); sel.value = lang; sel.dispatchEvent(new Event("change")); };
+const pick = (lang) => { show("settings"); document.querySelector('[data-stab="general"]').click(); const sel = document.getElementById("pref-lang"); sel.value = lang; sel.dispatchEvent(new Event("change")); };
 // What a person reads: the text and the words in attributes, of the whole window.
 const words = () => {
   const c = document.body.cloneNode(true);
@@ -18,7 +18,7 @@ const words = () => {
   return c.textContent.replace(/\s+/g, " ") + "\n" + attrs.join("\n");
 };
 const PLACES = [["containers"], ["images"], ["volumes"], ["networks"], ["builds"], ["share"], ["image", () => { show("images"); openImage("nginx:alpine"); }]];
-for (const id of ["appearance", "resources", "network", "builds", "kubernetes", "import", "domains", "diagnostics", "about"])
+for (const id of ["general", "appearance", "resources", "network", "builds", "kubernetes", "import", "domains", "diagnostics", "about"])
   PLACES.push([`settings ${id}`, () => { show("settings"); document.querySelector(`[data-stab="${id}"]`).click(); }]);
 const visit = ([name, go]) => (go ? go() : show(name));
 // Back to the setting it started with at the end: Appearance shows the choice (System or English) on its Language button.

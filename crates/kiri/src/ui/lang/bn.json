@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "বন্ধ: GPU চায় এমন কন্টেইনার প্রত্যাখ্যাত হয়। GPU পাসথ্রু করতে এটি চালু করুন।",
   "GPU access": "GPU অ্যাক্সেস",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "GPU পাসথ্রুর জন্য macOS-এ Apple Silicon, Windows-এ WSL2, অথবা Linux-এ CDI-সক্ষম GPU প্রয়োজন।",
-  "Filter GPU containers ({devices})": "GPU কন্টেইনার ফিল্টার করুন ({devices})"
+  "Filter GPU containers ({devices})": "GPU কন্টেইনার ফিল্টার করুন ({devices})",
+  "General": "সাধারণ"
 }

@@ -957,4 +957,5 @@ crates/kiri/src/daemon/gpu_bridge.rs::inference_server_probe_discovers_loopback_
 crates/kiri/src/dra_plugin.rs::dra_plugin_handles_registration_prepare_checkpoint_and_unprepare	#356	Built-in Kubernetes 1.37 DRA kubelet plugin must handle Registration, NodePrepareResources, atomic checkpoint reload, and NodeUnprepareResources
 crates/kiri/src/dra_plugin.rs::dra_manifest_parses_cleanly_as_valid_yaml_documents	#356	kiri gpu dra-manifest must emit valid multi-document Kubernetes DRA DeviceClass and ResourceSlice YAML without stripped indentation
 tests/ui/gpu.js	#356	Settings GPU tab must ship with macOS, Windows, and Linux parity and wire toggle, live GPU test, inference server detection, and DRA commands
+crates/kiri/src/stale.rs::stale_kiri_ignores_login_shell_banners_and_nonexistent_paths	#1500	stale_kiri must require command -v kiri success with a sentinel and an existing file, never flagging login shell banner lines like .hushlogin
 crates/kiri-vmm/src/hvf/virtio.rs::balloon_runs_join_a_requests_pages_in_any_order	#1547	HVF balloon inflate only joined ascending PFNs, so descending Linux batches returned almost nothing to macOS

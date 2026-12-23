@@ -5,13 +5,13 @@
 // holds its redraw.
 const R = [];
 const t = (name, fn) => { try { fn(); R.push("PASS " + name); } catch (e) { R.push("FAIL " + name + ": " + e.message); } };
-show("settings"); document.querySelector('[data-stab="appearance"]').click();
+show("settings"); document.querySelector('[data-stab="general"]').click();
 t("Settings is in Spanish straight after picking Español from the menu", () => {
   const sel = document.getElementById("pref-lang");
   sel.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
   sel.value = "es"; sel.dispatchEvent(new Event("change", { bubbles: true }));
   const h = document.querySelector("#content .pane h3").textContent;
-  if (h !== tr("Appearance") || h === "Appearance") throw new Error("pane heading is " + JSON.stringify(h));
+  if (h !== tr("General")) throw new Error("pane heading is " + JSON.stringify(h));
   const tab = document.querySelector('[data-stab="resources"]').textContent;
   if (tab === "Resources") throw new Error("tabs still English");
 });

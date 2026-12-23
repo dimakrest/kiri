@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "Joaktiv: kontejnerët që kërkojnë GPU refuzohen. Aktivizojeni për të kaluar GPU-të.",
   "GPU access": "Qasja në GPU",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "Kalimi i GPU-së kërkon Apple Silicon në macOS, WSL2 në Windows ose një GPU me mbështetje CDI në Linux.",
-  "Filter GPU containers ({devices})": "Filtro kontejnerët me GPU ({devices})"
+  "Filter GPU containers ({devices})": "Filtro kontejnerët me GPU ({devices})",
+  "General": "Të përgjithshme"
 }

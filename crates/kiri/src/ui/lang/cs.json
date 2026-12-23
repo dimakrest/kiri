@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "Vyp.: kontejnery žádající o GPU jsou odmítnuty. Zapněte pro předávání GPU.",
   "GPU access": "Přístup k GPU",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "Předávání GPU vyžaduje Apple Silicon na macOS, WSL2 ve Windows nebo GPU s podporou CDI v Linuxu.",
-  "Filter GPU containers ({devices})": "Filtrovat kontejnery s GPU ({devices})"
+  "Filter GPU containers ({devices})": "Filtrovat kontejnery s GPU ({devices})",
+  "General": "Obecné"
 }

@@ -1,10 +1,10 @@
-// Settings → Appearance → Closing the window: Hide unless you choose Close.
+// Settings → General → Closing the window: Hide unless you choose Close.
 const R = [];
 const t = (name, fn) => { try { fn(); R.push("PASS " + name); } catch (e) { R.push("FAIL " + name + ": " + e.message); } };
 const eq = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(m + ": got " + JSON.stringify(a) + " want " + JSON.stringify(b)); };
 const pressed = () => [...document.querySelectorAll("[data-closebtn]")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.closebtn);
 const words = () => document.querySelector("[data-closebtn]").closest(".pref").querySelector(".d").textContent;
-prefs.tab = "appearance"; show("settings");
+prefs.tab = "general"; show("settings");
 t("hide is the choice until another is made", () => {
   eq(pressed(), ["hide"], "pressed");
   eq(words().startsWith("Hide:"), true, "says what Hide does");

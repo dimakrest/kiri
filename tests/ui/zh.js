@@ -40,12 +40,12 @@ t("a dev build's empty list names its own context, in Chinese", () => {
 });
 t("English again from Settings, without a reload", () => {
   show("settings");
-  document.querySelector('[data-stab="appearance"]').click();
+  document.querySelector('[data-stab="general"]').click();
   const sel = document.getElementById("pref-lang"); sel.value = "en"; sel.dispatchEvent(new Event("change"));
   if (document.documentElement.lang !== "en") throw new Error("lang is " + document.documentElement.lang);
   const nav = document.querySelector("nav [data-view=containers]").textContent;
   if (!/Containers/.test(nav)) throw new Error("the sidebar says " + nav);
-  if (!/Appearance/.test(document.querySelector(".settings .pane h3")?.textContent || "")) throw new Error("Settings didn't redraw");
+  if (!/General/.test(document.querySelector(".settings .pane h3")?.textContent || "")) throw new Error("Settings didn't redraw");
   if (!sent.some((m) => m.type === "setpref" && m.name === "lang" && m.value === "en")) throw new Error("the pick wasn't saved");
   // Words drawn once: the terminal's header and the strip's button.
   const term = document.getElementById("strip-term"), split = document.querySelector('[data-ht="sr"]');

@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "ປິດ: ຄອນເທນເນີທີ່ຂໍໃຊ້ GPU ຈະຖືກປະຕິເສດ. ເປີດໃຊ້ເພື່ອສົ່ງຜ່ານ GPU.",
   "GPU access": "ການເຂົ້າເຖິງ GPU",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "ການສົ່ງຜ່ານ GPU ຕ້ອງການ Apple Silicon ໃນ macOS, WSL2 ໃນ Windows ຫຼື GPU ທີ່ຮອງຮັບ CDI ໃນ Linux.",
-  "Filter GPU containers ({devices})": "ກັ່ນຕອງຄອນເທນເນີ GPU ({devices})"
+  "Filter GPU containers ({devices})": "ກັ່ນຕອງຄອນເທນເນີ GPU ({devices})",
+  "General": "ທົ່ວໄປ"
 }

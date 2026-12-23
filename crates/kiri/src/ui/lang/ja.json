@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "オフ：GPU を要求するコンテナは拒否されます。GPU をパススルーするにはオンにしてください。",
   "GPU access": "GPU アクセス",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "GPU パススルーには macOS では Apple Silicon、Windows では WSL2、Linux では CDI 対応 GPU が必要です。",
-  "Filter GPU containers ({devices})": "GPU コンテナを絞り込む（{devices}）"
+  "Filter GPU containers ({devices})": "GPU コンテナを絞り込む（{devices}）",
+  "General": "一般"
 }

@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "Ανενεργό: τα κοντέινερ που ζητούν GPU απορρίπτονται. Ενεργοποιήστε το για διέλευση GPU.",
   "GPU access": "Πρόσβαση GPU",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "Η διέλευση GPU απαιτεί Apple Silicon σε macOS, WSL2 σε Windows ή GPU συμβατή με CDI σε Linux.",
-  "Filter GPU containers ({devices})": "Φιλτράρισμα κοντέινερ GPU ({devices})"
+  "Filter GPU containers ({devices})": "Φιλτράρισμα κοντέινερ GPU ({devices})",
+  "General": "Γενικά"
 }

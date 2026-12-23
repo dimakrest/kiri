@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "ጠፍቷል፦ GPU የሚጠይቁ ኮንቴይነሮች ተቀባይነት አያገኙም። GPUዎችን ለማሳለፍ ያብሩት።",
   "GPU access": "የGPU መዳረሻ",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "የGPU ማለፊያ በmacOS ላይ Apple Silicon፣ በWindows ላይ WSL2 ወይም በLinux ላይ CDI የሚደግፍ GPU ይፈልጋል።",
-  "Filter GPU containers ({devices})": "የGPU ኮንቴይነሮችን አጣራ ({devices})"
+  "Filter GPU containers ({devices})": "የGPU ኮንቴይነሮችን አጣራ ({devices})",
+  "General": "አጠቃላይ"
 }

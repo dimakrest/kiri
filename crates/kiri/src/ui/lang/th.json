@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "ปิดอยู่: คอนเทนเนอร์ที่ขอใช้ GPU จะถูกปฏิเสธ เปิดเพื่อส่งผ่าน GPU",
   "GPU access": "การเข้าถึง GPU",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "การส่งผ่าน GPU ต้องใช้ Apple Silicon บน macOS, WSL2 บน Windows หรือ GPU ที่รองรับ CDI บน Linux",
-  "Filter GPU containers ({devices})": "กรองคอนเทนเนอร์ GPU ({devices})"
+  "Filter GPU containers ({devices})": "กรองคอนเทนเนอร์ GPU ({devices})",
+  "General": "ทั่วไป"
 }

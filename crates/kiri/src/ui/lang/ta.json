@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "ஆஃப்: GPU கேட்கும் கன்டெய்னர்கள் மறுக்கப்படும். GPU-களை வழங்க இதை இயக்கவும்.",
   "GPU access": "GPU அணுகல்",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "GPU பாஸ்த்ரூவுக்கு macOS-இல் Apple Silicon, Windows-இல் WSL2 அல்லது Linux-இல் CDI ஆதரவுள்ள GPU தேவை.",
-  "Filter GPU containers ({devices})": "GPU கன்டெய்னர்களை வடிகட்டு ({devices})"
+  "Filter GPU containers ({devices})": "GPU கன்டெய்னர்களை வடிகட்டு ({devices})",
+  "General": "பொது"
 }

@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "Pois: GPU:ta pyytävät kontit hylätään. Kytke päälle välittääksesi GPU:t läpi.",
   "GPU access": "GPU-käyttö",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "GPU-läpivienti vaatii Apple Siliconin macOS:ssä, WSL2:n Windowsissa tai CDI-yhteensopivan GPU:n Linuxissa.",
-  "Filter GPU containers ({devices})": "Suodata GPU-kontit ({devices})"
+  "Filter GPU containers ({devices})": "Suodata GPU-kontit ({devices})",
+  "General": "Yleiset"
 }

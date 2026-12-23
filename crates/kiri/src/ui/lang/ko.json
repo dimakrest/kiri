@@ -2224,5 +2224,6 @@
   "Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.": "끔: GPU를 요청하는 컨테이너가 거부됩니다. GPU를 패스스루하려면 켜세요.",
   "GPU access": "GPU 액세스",
   "GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.": "GPU 패스스루를 사용하려면 macOS의 Apple Silicon, Windows의 WSL2 또는 Linux의 CDI 지원 GPU가 필요합니다.",
-  "Filter GPU containers ({devices})": "GPU 컨테이너 필터링 ({devices})"
+  "Filter GPU containers ({devices})": "GPU 컨테이너 필터링 ({devices})",
+  "General": "일반"
 }
