@@ -199,8 +199,12 @@ impl<D: VirtioDevice> VirtioMmio<D> {
     }
 
     pub fn try_deliver_rx(&mut self) {
-        if let Some(q) = self.queues.get_mut(0)
-            && self.dev.handle_queue(0, q, &self.mem)
+        self.serve_queue(0);
+    }
+
+    pub fn serve_queue(&mut self, queue_idx: usize) {
+        if let Some(q) = self.queues.get_mut(queue_idx)
+            && self.dev.handle_queue(queue_idx, q, &self.mem)
         {
             self.irq_status |= IRQ_VRING;
             self.update_irq();
@@ -264,15 +268,7 @@ impl<D: VirtioDevice> VirtioMmio<D> {
                     q.ready = v32 != 0;
                 }
             }
-            0x050 => {
-                let qidx = v32 as usize;
-                if let Some(q) = self.queues.get_mut(qidx)
-                    && self.dev.handle_queue(qidx, q, &self.mem)
-                {
-                    self.irq_status |= IRQ_VRING;
-                    self.update_irq();
-                }
-            }
+            0x050 => self.serve_queue(v32 as usize),
             0x064 => {
                 self.irq_status &= !v32;
                 self.update_irq();

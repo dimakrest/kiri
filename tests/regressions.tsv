@@ -977,3 +977,5 @@ crates/kiri-vmm/src/hvf/blk.rs::virtio_blk_discard_validates_bounds_and_handles_
 crates/kiri-vmm/src/hvf/vcpu.rs::start_rendezvous_unblocks_waiting_vcpus_on_startup_abort	#1439	HVF vCPU startup Barrier deadlocked waiting vCPUs if any vCPU failed hv_vcpu_create
 crates/kiri-vmm/src/hvf/vcpu.rs::mmio_range_lookup_routes_directly_by_immutable_address	#1439	HVF MMIO dispatch locked every device mutex sequentially instead of routing by immutable base address
 crates/kiri-vmm/src/hvf/vcpu.rs::psci_target_cpu_rejects_non_zero_upper_affinity_bits	#1439	HVF PSCI masked MPIDR with 0xff, aliasing non-zero upper affinity values onto CPU 0
+crates/kiri-vmm/src/hvf/vsock.rs::a_vm_that_stops_itself_closes_the_agents_connection	#1583	the native engine (KIRI_VMM=hvf) left the agent connection open when the VM stopped by itself, so the daemon kept using the dead VM until a call timed out, and logged the timeout instead of the cause
+crates/kiri-vmm/src/hvf/vsock.rs::nothing_connects_to_or_from_a_stopped_guest	#1583	a dial to a VM that had stopped by itself waited out its whole timeout

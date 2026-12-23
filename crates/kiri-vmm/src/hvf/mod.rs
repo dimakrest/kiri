@@ -24,7 +24,7 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -39,7 +39,7 @@ use fs::VirtioFs;
 use mem::{AllocKind, DEFAULT_RECLAIM_MODE, GuestMemory, RAM_BASE, ReclaimMode};
 use net::{NetHost, VirtioLink, VirtioNet, parse_mac, spawn_net_worker};
 use rng::VirtioRng;
-use vcpu::{CpuStart, CpuWakeSlot, MmioRange, MmioTarget, StartRendezvous, VmShared, run_vcpu};
+use vcpu::{CpuStart, CpuWakeSlot, MmioRange, MmioTarget, StartRendezvous, StopCallback, VmShared, run_vcpu};
 use virtio::{VirtioBalloon, VirtioConsole, VirtioMmio};
 use vsock::{ListenerCallback, VirtioVsock, VsockHost, spawn_vsock_worker};
 
@@ -86,6 +86,24 @@ fn why_stopped(err: Option<&str>, closing: bool) -> Option<String> {
         None if closing => None,
         None => Some("guest powered off".to_owned()),
     }
+}
+
+/// Runs once, when the VM stops, whoever stopped it.
+fn on_stop(
+    reason: Arc<Mutex<Option<String>>>,
+    closing: Arc<AtomicBool>,
+    vsock: Arc<VsockHost>,
+    events: Sender<crate::Event>,
+) -> StopCallback {
+    Box::new(move |err| {
+        // Before the close and the event, so whoever they wake finds the reason.
+        *reason.lock().unwrap_or_else(|e| e.into_inner()) =
+            why_stopped(err.as_deref(), closing.load(Ordering::Acquire));
+        // The daemon takes the VM for lost when the agent's connection closes,
+        // which Virtualization.framework does by itself.
+        vsock.set_guest_stopped();
+        let _ = events.send(crate::Event::Stopped(err));
+    })
 }
 
 struct GicLayout {
@@ -413,7 +431,9 @@ impl HvfVm {
                 Arc::clone(&mem),
                 VirtioVsock::new(Arc::clone(&vsock_host)),
             )));
-            let mut vsock_thread = match spawn_vsock_worker(Arc::clone(&vsock_host), wake_r, Arc::clone(&vsock_mmio)) {
+            let vsock_dev = Arc::clone(&vsock_mmio);
+            let serve = move |queue| vsock_dev.lock().unwrap_or_else(|e| e.into_inner()).serve_queue(queue);
+            let mut vsock_thread = match spawn_vsock_worker(Arc::clone(&vsock_host), wake_r, serve) {
                 Ok(h) => Some(h),
                 Err(e) => {
                     if let Some(nh) = &net_host {
@@ -441,8 +461,6 @@ impl HvfVm {
                 wake_slots.push(CpuWakeSlot::new(None));
             }
 
-            let stop_tx = events_tx;
-            let (stop_why, stop_closing) = (Arc::clone(&stop_reason), Arc::clone(&closing));
             let shared = Arc::new(VmShared {
                 stop: AtomicBool::new(false),
                 mem: Arc::clone(&mem),
@@ -457,11 +475,12 @@ impl HvfVm {
                 vsock: Some(vsock_mmio),
                 net: net_mmio,
                 fs,
-                on_stop: Mutex::new(Some(Box::new(move |err| {
-                    // Before the event, so whoever it wakes finds the reason.
-                    *stop_why.lock().unwrap_or_else(|e| e.into_inner()) = why_stopped(err.as_deref(), stop_closing.load(Ordering::Acquire));
-                    let _ = stop_tx.send(crate::Event::Stopped(err));
-                }))),
+                on_stop: Mutex::new(Some(on_stop(
+                    Arc::clone(&stop_reason),
+                    Arc::clone(&closing),
+                    Arc::clone(&vsock_host),
+                    events_tx,
+                ))),
             });
 
             let mut vcpu_threads = Vec::with_capacity(cpus);
