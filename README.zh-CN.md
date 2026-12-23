@@ -38,6 +38,8 @@
 
 ---
 
+> **Kiri 0.3.4 已发布！** 支持 macOS、Windows 和 Linux 全平台 GPU 直通（Beta：`--gpus`、CDI、Apple Silicon Metal 桥接与本地推理代理、Kubernetes 1.37 DRA），更快的 macOS 绑定挂载与持久化文件属主，可选嵌套虚拟化（`/dev/kvm`），内置 `docker-credential-osxkeychain`，以及 Docker API 1.48。查看 [发布博客](https://runkiri.com/blog/posts/kiri-0-3-4/)、[发布说明](docs/releases/0.3.4.md) 或前往 [GitHub Releases](https://github.com/libracoder/kiri/releases/tag/v0.3.4) 下载。
+
 > 本文档是 [README.md](README.md) 的中文翻译。若两者内容有出入，以英文原版为准。
 
 ## 开始之前

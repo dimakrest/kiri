@@ -238,6 +238,7 @@ fn wsl_may(method: &str, path: &str) -> bool {
             | ("PUT", "/kiri/roots/host")
             | ("POST", "/kiri/wsl")
             | ("PUT", "/kiri/update-auto")
+            | ("POST", "/kiri/gpu" | "/kiri/gpu/setup" | "/kiri/gpu/detect" | "/kiri/gpu/test")
     )
 }
 
@@ -335,6 +336,72 @@ fn route(req: &Request, engine: &Arc<Engine>, caller: &Caller, w: &mut UnixStrea
         ("GET", "/kiri/wsl") => return reply(w, Ok(super::wsl_report()), 200),
         ("POST", "/kiri/wsl") => return reply(w, set_wsl(req, caller), 200),
         ("PUT", "/kiri/update-auto") => return reply(w, set_update_auto(req), 200),
+        ("GET", "/kiri/gpu") => return reply(w, Ok(super::gpu_bridge::report_for(caller)), 200),
+        ("POST", "/kiri/gpu") => {
+            if !matches!(caller, Caller::Host) {
+                http::error(w, 403, "containers cannot change host GPU settings")?;
+                return Ok(Next::KeepAlive);
+            }
+            let body: Value = match serde_json::from_slice::<Value>(&req.body) {
+                Ok(v) if v.is_object() => v,
+                Ok(_) => {
+                    http::error(w, 400, "GPU settings body must be a JSON object")?;
+                    return Ok(Next::KeepAlive);
+                }
+                Err(e) => {
+                    http::error(w, 400, &format!("invalid GPU settings JSON: {e}"))?;
+                    return Ok(Next::KeepAlive);
+                }
+            };
+            return reply(w, super::gpu_bridge::update_config(&body).map_err(Error::BadRequest), 200);
+        }
+        ("POST", "/kiri/gpu/setup") => {
+            if !matches!(caller, Caller::Host) {
+                http::error(w, 403, "containers cannot run host GPU setup")?;
+                return Ok(Next::KeepAlive);
+            }
+            let body: Value = if req.body.is_empty() {
+                json!({})
+            } else {
+                match serde_json::from_slice::<Value>(&req.body) {
+                    Ok(v) if v.is_object() => v,
+                    Ok(_) => {
+                        http::error(w, 400, "GPU setup body must be a JSON object")?;
+                        return Ok(Next::KeepAlive);
+                    }
+                    Err(e) => {
+                        http::error(w, 400, &format!("invalid GPU setup JSON: {e}"))?;
+                        return Ok(Next::KeepAlive);
+                    }
+                }
+            };
+            let dry_run = body["dry_run"].as_bool().unwrap_or(false);
+            let force = body["force"].as_bool().unwrap_or(false);
+            let output = body["output"].as_str().filter(|s| !s.is_empty()).map(std::path::PathBuf::from);
+            return reply(
+                w,
+                super::gpu::setup_host_cdi_api(output.as_deref(), dry_run, force).map_err(Error::BadRequest),
+                200,
+            );
+        }
+        ("POST", "/kiri/gpu/detect") => {
+            if !matches!(caller, Caller::Host) {
+                http::error(w, 403, "containers cannot probe host inference servers")?;
+                return Ok(Next::KeepAlive);
+            }
+            return reply(w, Ok(super::gpu_bridge::detect_local_inference_servers()), 200);
+        }
+        ("POST", "/kiri/gpu/test") => {
+            if !matches!(caller, Caller::Host) {
+                http::error(w, 403, "containers cannot trigger host GPU self-test")?;
+                return Ok(Next::KeepAlive);
+            }
+            return reply(
+                w,
+                super::gpu_bridge::run_self_test().map_err(Error::BadRequest),
+                200,
+            );
+        }
         // USB passthrough (macOS: the root helper `kiri usb serve` connects here).
         #[cfg(target_os = "macos")]
         ("POST", "/kiri/usb") => return super::usb::attach(req, engine, w, r),
@@ -2788,6 +2855,11 @@ fn mac_source(src: &str) -> Result<Option<String>, Error> {
 /// Where the guest finds a host path given for a bind: the Mac's own under
 /// the shares, else the VM's (on Linux, the host's).
 pub(super) fn guest_bind_source(src: &str) -> Result<String, Error> {
+    if super::gpu::is_reserved_gpu_sock_path(&lexical_path(src), cfg!(target_os = "macos")) {
+        return Err(Error::BadRequest(format!(
+            "mount source {src}: reserved for Kiri --gpus containers"
+        )));
+    }
     if !cfg!(target_os = "macos") {
         return Ok(src.to_owned());
     }
@@ -2966,6 +3038,16 @@ fn revalidate_mounts_for_selinux(
             return Err(Error::BadRequest(format!("invalid mount line {line:?}: unexpected field count")));
         }
         let (old_src, dst, words) = (f[0], f[1], f[2]);
+        if words.split(',').any(|w| w == "gpu_bridge") {
+            return Err(Error::BadRequest(format!(
+                "invalid mount line {line:?}: gpu_bridge flag is internal"
+            )));
+        }
+        if !words.split(',').any(|w| w == "tmpfs") && super::gpu::is_reserved_gpu_sock_path(&lexical_path(old_src), mac) {
+            return Err(Error::BadRequest(format!(
+                "invalid mount source {old_src}: reserved for Kiri --gpus containers"
+            )));
+        }
         let has_driver_fields = matches!(f.len(), 7 | 8);
         let line_subpath = match f.len() {
             4 => Some(f[3]),
@@ -3011,6 +3093,11 @@ fn revalidate_mounts_for_selinux(
                     let src = m["Source"].as_str().unwrap_or("");
                     if src.is_empty() {
                         return Err(Error::BadRequest("invalid bind mount: empty source".into()));
+                    }
+                    if super::gpu::is_reserved_gpu_sock_path(&lexical_path(src), mac) {
+                        return Err(Error::BadRequest(format!(
+                            "invalid mount source {src}: reserved for Kiri --gpus containers"
+                        )));
                     }
                     if guest_share_path(src, mac_root) {
                         return Err(Error::BadRequest(format!(
@@ -3359,6 +3446,11 @@ fn check_volume_fields(
         if !device.starts_with('/') {
             return Err(Error::BadRequest(format!(
                 "invalid volume option device={device}: bind volume device must be an absolute path"
+            )));
+        }
+        if super::gpu::is_reserved_gpu_sock_path(&lexical_path(device), mac_root.starts_with('/')) {
+            return Err(Error::BadRequest(format!(
+                "invalid volume option device={device}: reserved for Kiri --gpus containers"
             )));
         }
         if check_host_mac_bind {
@@ -3791,6 +3883,11 @@ fn mounts_for_selinux(
                 }
                 if !relabel.is_empty() && selinux_relabels {
                     super::selinux::check_relabel_source(src, std::path::Path::new("/")).map_err(Error::BadRequest)?;
+                }
+                if super::gpu::is_reserved_gpu_sock_path(&lexical_path(src), cfg!(target_os = "macos")) {
+                    return Err(Error::BadRequest(format!(
+                        "mount source {src}: reserved for Kiri --gpus containers"
+                    )));
                 }
                 // Where the source is on this machine: itself, or on a Mac
                 // the path it leads to (a file Kiri keeps for /etc/passwd).
@@ -4836,6 +4933,12 @@ fn create_inner(req: &Request, engine: &Engine, caller: &Caller, record_wsl_dist
         let id = engine.resolve(target).map_err(|e| missing_container(e, ""))?;
         host_opts["IpcMode"] = json!(format!("container:{id}"));
     }
+    let privileged = host["Privileged"].as_bool().unwrap_or(false);
+    // Validate GPU `DeviceRequests` and CDI `--device` entries now so bad
+    // requests fail at create; live mounts, devices, groups and env are
+    // resolved on every container start in `engine::start` so driver upgrades
+    // take effect and runtime GPU env never leaks into `docker commit`.
+    super::gpu::resolve_request_for_host(host, privileged).map_err(Error::BadRequest)?;
     super::hostopts::guest_lines(&host_opts, network_mode == "host").map_err(Error::BadRequest)?;
     if host_opts["UTSMode"].as_str() == Some("host")
         && (!body["Hostname"].as_str().unwrap_or_default().is_empty()
@@ -4843,7 +4946,6 @@ fn create_inner(req: &Request, engine: &Engine, caller: &Caller, record_wsl_dist
     {
         return Err(Error::BadRequest("conflicting options: hostname and the UTS mode".into()));
     }
-    super::hostopts::check_device_requests(host).map_err(Error::BadRequest)?;
     let limits = super::engine::Limits {
         shm_size: host["ShmSize"].as_u64().unwrap_or(0),
         // Docker treats a nonpositive limit at create as unset; only an update clears it.
@@ -5477,6 +5579,10 @@ fn list(req: &Request, engine: &Engine) -> Result<Value, Error> {
         if let Some(distro) = spec_wsl_distro(&c.spec) {
             row["KiriWslDistro"] = json!(distro);
         }
+        let gpu_labels = super::gpu::requested_gpu_labels(&c.spec.host_opts);
+        if !gpu_labels.is_empty() {
+            row["KiriGpu"] = json!(gpu_labels);
+        }
         Some((c.created, c.id.clone(), Some(row)))
     });
     rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
@@ -5603,6 +5709,7 @@ fn inspect(c: &Container, nets: &[super::network::Network], anon_vols: &[String]
     v["HostConfig"]["IpcMode"] = super::hostopts::inspect(&c.spec.host_opts, "IpcMode");
     v["HostConfig"]["UTSMode"] = super::hostopts::inspect(&c.spec.host_opts, "UTSMode");
     // Set apart: more keys in the macro above pass its recursion limit.
+    v["HostConfig"]["DeviceRequests"] = super::hostopts::inspect(&c.spec.host_opts, "DeviceRequests");
     v["HostConfig"]["MemorySwap"] = json!(c.spec.limits.memory_swap());
     let mounts = inspect_mounts(&c.spec, |name| anon_vols.iter().any(|a| a == name));
     v["Config"]["Volumes"] = mounts["Volumes"].clone();
@@ -9703,10 +9810,13 @@ mod tests {
         assert!(tz.starts_with("/private/var/db/timezone/"), "{tz}");
         assert_eq!(mac_source("/private/etc/localtime").unwrap().as_deref(), Some(tz.as_str()));
         // What the Mac lacks, and paths outside the shares, stay the VM's.
-        for p in ["/etc/fstab", "/etc/kiri-no-such-file", "/lib/modules", "/var/lib/docker", "/var/run", "/etcetera"] {
+        for p in ["/etc/fstab", "/etc/kiri-no-such-file", "/lib/modules", "/var/lib/docker", "/var/run/dbus", "/etcetera"] {
             assert_eq!(mac_source(p).unwrap(), None, "{p} should be the VM's");
             assert_eq!(guest_bind_source(p).unwrap(), p);
         }
+        // `/var/run` is outside Mac shares (VM-side) and refused by guest_bind_source as an ancestor of `/run/kiri-gpu`.
+        assert_eq!(mac_source("/var/run").unwrap(), None);
+        assert!(guest_bind_source("/var/run").is_err());
         // A link inside a share to another place in the shares is followed;
         // a missing path under /tmp resolves /tmp -> /private/tmp;
         // a symlink escaping MAC_SHARES returns Err(BadRequest).
@@ -13490,6 +13600,141 @@ mod ps_port_filter_tests {
 
         drop(replacement);
         drop(held);
+        drop(engine);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gpu_sock_reserved_bind_and_volume_rejected() {
+        use super::super::engine::boot_without_vm;
+
+        for bad in [
+            "/run/kiri-gpu",
+            "/run/kiri-gpu/gpu.sock",
+            "/var/run/kiri-gpu/gpu.sock",
+            "/run/kiri-gpu/../kiri-gpu/gpu.sock",
+        ] {
+            assert!(guest_bind_source(bad).is_err(), "expected bind rejection for {bad}");
+            let mut opts = std::collections::BTreeMap::new();
+            opts.insert("type".into(), "none".into());
+            opts.insert("o".into(), "bind".into());
+            opts.insert("device".into(), bad.into());
+            assert!(check_volume_device_for(&opts, "/mnt/mac").is_err(), "expected volume rejection for {bad}");
+        }
+        // Ancestor VM runtime dirs are also blocked on macOS bind/volume checks.
+        for anc in ["/run", "/var", "/var/run"] {
+            let mut opts = std::collections::BTreeMap::new();
+            opts.insert("type".into(), "none".into());
+            opts.insert("o".into(), "bind".into());
+            opts.insert("device".into(), anc.into());
+            assert!(check_volume_device_for(&opts, "/mnt/mac").is_err(), "expected mac volume rejection for {anc}");
+        }
+
+        let dir = std::env::temp_dir().join(format!("kiri-gpu-reval-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let engine = boot_without_vm(&dir);
+        let guest = vec!["/run/kiri-gpu/gpu.sock\t/run/kiri/gpu.sock\t".to_owned()];
+        let info = vec![json!({"Type": "bind", "Source": "/run/kiri-gpu/gpu.sock", "Destination": "/run/kiri/gpu.sock", "RW": true})];
+        assert!(revalidate_mounts_for(&engine, &guest, &info, |_| None, true).is_err());
+        assert!(revalidate_mounts_for(&engine, &guest, &[], |_| None, true).is_err());
+        let forged_flag = vec!["/tmp/ok\t/app\tgpu_bridge".to_owned()];
+        assert!(revalidate_mounts_for(&engine, &forged_flag, &[], |_| None, true).is_err());
+        let tampered_info = vec![json!({"Type": "bind", "Source": "/run/kiri-gpu/gpu.sock", "Destination": "/app", "RW": true})];
+        let clean_guest = vec!["/tmp/ok\t/app\t".to_owned()];
+        assert!(revalidate_mounts_for(&engine, &clean_guest, &tampered_info, |_| None, false).is_err());
+
+        // `POST /containers/create` rejects `/run/kiri-gpu/gpu.sock` and `/var/run/kiri-gpu/gpu.sock`
+        // (and on macOS, `/run` / `/var/run`) at create time rather than waiting for start.
+        let image = kiri_image::Image {
+            mirror: None,
+            name: "gpu-test:local".into(),
+            digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111".into(),
+            index_digest: None,
+            config_digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111".into(),
+            platform: "linux/arm64".into(),
+            created: String::new(),
+            pulled_at: 0,
+            size: 0,
+            layers: Vec::new(),
+            config: Default::default(),
+        };
+        engine.store.put_image(image).unwrap();
+        let mut bad_binds = vec!["/run/kiri-gpu/gpu.sock:/tmp/g.sock", "/var/run/kiri-gpu/gpu.sock:/tmp/g.sock"];
+        if cfg!(target_os = "macos") {
+            bad_binds.extend(["/run:/tmp/r", "/var/run:/tmp/vr"]);
+        }
+        for bind in bad_binds {
+            let body = json!({"Image": "gpu-test:local", "Cmd": ["/bin/sh"], "HostConfig": {"Binds": [bind]}});
+            let req = Request::internal("POST", "/containers/create", &[], serde_json::to_vec(&body).unwrap());
+            assert!(create(&req, &engine).is_err(), "POST /containers/create must reject bind {bind}");
+        }
+
+        // Normal create keeps `DeviceRequests: null` on inspect and omits `KiriGpu` on `/containers/json`.
+        let ok_body = json!({"Image": "gpu-test:local", "Cmd": ["/bin/sh"]});
+        let req = Request::internal("POST", "/containers/create", &[("name", "no-gpu")], serde_json::to_vec(&ok_body).unwrap());
+        let created = create(&req, &engine).unwrap();
+        let cid = created["Id"].as_str().unwrap();
+        let inspected = container_inspect(&engine, cid).unwrap();
+        assert!(inspected["HostConfig"]["DeviceRequests"].is_null());
+
+        let list_req = Request::internal("GET", "/containers/json", &[("all", "1")], Vec::new());
+        let listed = list(&list_req, &engine).unwrap();
+        let row = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["Id"].as_str() == Some(cid))
+            .unwrap();
+        assert!(row.get("KiriGpu").is_none(), "non-GPU container should omit KiriGpu: {row}");
+
+        // Containers cannot mutate host GPU settings or trigger host CDI setup,
+        // and GET /kiri/gpu redacts host paths/upstream/env/hardware for Caller::Container.
+        {
+            use std::io::{Read, Write};
+            let (mut client, server) = UnixStream::pair().unwrap();
+            let served = std::thread::spawn({
+                let engine = engine.clone();
+                move || serve(server, engine, Caller::Container)
+            });
+            client
+                .write_all(b"GET /kiri/gpu HTTP/1.1\r\nHost: d\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let mut got = String::new();
+            client.read_to_string(&mut got).unwrap();
+            served.join().unwrap().unwrap();
+            assert!(got.starts_with("HTTP/1.1 200 "), "{got}");
+            let (_, body_txt) = got.split_once("\r\n\r\n").unwrap();
+            let rep: Value = serde_json::from_str(body_txt).unwrap();
+            assert!(rep.get("bridge_socket").is_none_or(Value::is_null), "{rep}");
+            assert!(rep["inference"]["upstream"].is_null(), "{rep}");
+            assert!(rep["inference"]["env"].is_null(), "{rep}");
+            assert!(rep.get("cdi_dirs_env").is_none_or(Value::is_null), "{rep}");
+            assert!(rep.get("cdi_dirs").and_then(Value::as_array).is_none_or(Vec::is_empty), "{rep}");
+            assert!(rep.get("detected_hardware").and_then(Value::as_array).is_none_or(Vec::is_empty), "{rep}");
+        }
+        for path in ["/kiri/gpu", "/kiri/gpu/setup", "/kiri/gpu/detect", "/kiri/gpu/test"] {
+            use std::io::{Read, Write};
+            let (mut client, server) = UnixStream::pair().unwrap();
+            let served = std::thread::spawn({
+                let engine = engine.clone();
+                move || serve(server, engine, Caller::Container)
+            });
+            let body = r#"{"enabled":false}"#;
+            client
+                .write_all(
+                    format!(
+                        "POST {path} HTTP/1.1\r\nHost: d\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            let mut got = String::new();
+            client.read_to_string(&mut got).unwrap();
+            served.join().unwrap().unwrap();
+            assert!(got.starts_with("HTTP/1.1 403 "), "{path} must reject Caller::Container: {got}");
+        }
+
         drop(engine);
         let _ = std::fs::remove_dir_all(&dir);
     }

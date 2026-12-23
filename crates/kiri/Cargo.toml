@@ -62,10 +62,10 @@ prost-types = { version = "0.14.4", default-features = false, features = ["std"]
 # which flate2's Rust backend does not offer. Already in the tree through flate2.
 miniz_oxide = "0.9"
 kiri-zstd = { path = "../kiri-zstd" }
+# Compose preflight and CDI YAML spec parsing without alias expansion.
+saphyr-parser = "0.4.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Compose preflight reads YAML events without expanding aliases.
-saphyr-parser = "0.4.1"
 block2 = "0.6.2"
 dispatch2 = "0.3.1"
 objc2 = "0.6.5"
@@ -79,7 +79,6 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 # CLI stay one static binary with no desktop libraries; the window is a
 # separate build that links the system's GTK 3 and WebKitGTK 4.1.
 [target.'cfg(target_os = "linux")'.dependencies]
-saphyr-parser = { version = "0.4.1", optional = true }
 gtk = { version = "0.18", optional = true }
 webkit2gtk = { version = "2.0", optional = true, features = ["v2_40"] }
 javascriptcore-rs = { version = "1", optional = true }
@@ -89,7 +88,7 @@ javascriptcore-rs = { version = "1", optional = true }
 tar = "0.4"
 
 [features]
-window = ["dep:gtk", "dep:webkit2gtk", "dep:javascriptcore-rs", "dep:saphyr-parser"]
+window = ["dep:gtk", "dep:webkit2gtk", "dep:javascriptcore-rs"]
 # The store's and the step cache's kill points, for the crash tests of a
 # disposable engine. Never on in a release build.
 fault-inject = ["kiri-image/fault-inject"]

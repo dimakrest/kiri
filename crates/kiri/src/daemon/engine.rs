@@ -1549,6 +1549,9 @@ pub struct Container {
     names_sync: Arc<Mutex<()>>,
     /// See `StartGate`.
     start_gate: Arc<StartGate>,
+    /// Live GPU edits resolved on container start (never persisted to disk);
+    /// carried into `docker exec` for groups and runtime GPU env.
+    runtime_gpu: Option<super::gpu::GpuEdits>,
     /// Which link (the VM/node agent or a pod keeper) runs this container.
     link: LinkId,
     pub id: String,
@@ -3736,6 +3739,9 @@ impl Engine {
         }
         // SSH agent forwarding, for containers that mount /run/host-services/ssh-auth.sock.
         vm.listen(super::ports::SSH_AGENT_PORT, Box::new(super::ports::serve_ssh_agent))?;
+        // Per-container Apple Silicon GPU socket channel (`--gpus`, #356).
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        vm.listen(super::ports::GPU_BRIDGE_PORT, Box::new(super::ports::serve_gpu_bridge))?;
         // A build step's `RUN --mount=type=ssh`: relayed to the agent the
         // build's client hands over (buildssh.rs).
         vm.listen(super::buildssh::BUILD_SSH_PORT, Box::new(super::buildssh::serve_step))?;
@@ -5017,6 +5023,7 @@ impl Engine {
                     lifecycle: Arc::new(Mutex::new(0)),
                     names_sync: Arc::default(),
                     start_gate: Arc::default(),
+                    runtime_gpu: None,
                     link: LinkId::AGENT,
                     id: s.id.clone(),
                     name: s.name,
@@ -6798,6 +6805,7 @@ impl Engine {
                 lifecycle: Arc::new(Mutex::new(0)),
                 names_sync: Arc::default(),
                 start_gate: Arc::default(),
+                runtime_gpu: None,
                 link: LinkId::AGENT,
                 id: id.clone(),
                 name,
@@ -6913,6 +6921,7 @@ impl Engine {
                 lifecycle: Arc::new(Mutex::new(0)),
                 names_sync: Arc::default(),
                 start_gate: Arc::default(),
+                runtime_gpu: None,
                 link,
                 id: id.to_owned(),
                 name: format!("{OWNED_KEY}{id}"),
@@ -6980,6 +6989,7 @@ impl Engine {
                 lifecycle: Arc::new(Mutex::new(0)),
                 names_sync: Arc::default(),
                 start_gate: Arc::default(),
+                runtime_gpu: None,
                 link,
                 id: id.to_owned(),
                 name: format!("{OWNED_KEY}{id}"),
@@ -7258,6 +7268,24 @@ impl Engine {
                 return Err(e);
             }
         };
+        // Resolve GPU DeviceRequests / CDI devices live on every start so host
+        // driver upgrades and revoked CDI specs take effect immediately, and
+        // runtime GPU env never leaks into `Config.Env` or `docker commit`.
+        let gpu_edits = match super::gpu::resolve_request_for_host(&spec.host_opts, spec.privileged) {
+            Ok(edits) => edits,
+            Err(e) => {
+                let e = Error::BadRequest(e);
+                self.fail_start(&id, &spec, &e);
+                return Err(e);
+            }
+        };
+        if !gpu_edits.is_empty() {
+            spec.mounts.extend(gpu_edits.mounts.iter().cloned());
+            super::gpu::merge_env(&mut spec.env, &gpu_edits);
+        }
+        if let Some(c) = self.lock().containers.get_mut(&id) {
+            c.runtime_gpu = (!gpu_edits.is_empty()).then(|| gpu_edits.clone());
+        }
         super::api::refresh_ssh_agent_mounts(&spec.mount_info);
         #[cfg(target_os = "macos")]
         if spec.mounts.iter().any(|m| m.starts_with("/mnt/mac/")) {
@@ -7509,6 +7537,16 @@ impl Engine {
                 return Err(e);
             }
         };
+        if !gpu_edits.is_empty() {
+            match gpu_edits.guest_opt_lines() {
+                Ok(lines) => host_opts.extend(lines),
+                Err(e) => {
+                    let e = Error::BadRequest(e);
+                    self.fail_start(&id, &spec, &e);
+                    return Err(e);
+                }
+            }
+        }
         if let Some(target) = ipc_joined {
             host_opts.retain(|l| !l.starts_with("ipc\tcontainer\t"));
             host_opts.push(format!("ipc\tcontainer\t{target}"));
@@ -10243,7 +10281,7 @@ impl Engine {
 
     fn exec_start_timeout(&self, exec_id: &str, pause_wait: Duration) -> Result<(bool, Receiver<(Stream, Vec<u8>)>), Error> {
         let (tx, rx) = mpsc::channel();
-        let exec_security: (u32, u64, Vec<String>);
+        let mut exec_security: (u32, u64, Vec<String>);
         let (container_id, config, env) = {
             let mut st = self.lock();
             let (already_ran, container_id) = {
@@ -10283,12 +10321,7 @@ impl Engine {
             // Execs get the container's ulimits, groups and AppArmor profile, as with runc.
             let opts = st.containers.get(&container_id).map(|c| c.spec.exec_opts()).unwrap_or_default();
             exec_security = (security, caps, opts);
-            let mut env = st.containers.get(&container_id).map(|c| c.spec.env.clone()).unwrap_or_default();
-            for e in &config.env {
-                let key = e.split('=').next().unwrap_or_default();
-                env.retain(|x| x.split('=').next() != Some(key));
-                env.push(e.clone());
-            }
+            let env = st.containers.get(&container_id).map(|c| c.spec.env.clone()).unwrap_or_default();
             (container_id, config, env)
         };
         // Paused by the idle watch since the exec was made: started frozen, it
@@ -10338,7 +10371,7 @@ impl Engine {
         // froze the container while `exec_start` waited for `start_gate`, wait
         // for `unpause` (or stop) rather than cloning into a frozen cgroup (#948)
         // or failing the TCP upgrade with 409 (#311).
-        {
+        let runtime_gpu = {
             let deadline = std::time::Instant::now() + pause_wait;
             let mut st = self.lock();
             loop {
@@ -10370,9 +10403,19 @@ impl Engine {
                         }
                         st = self.changed.wait_timeout(st, left).unwrap_or_else(|e| e.into_inner()).0;
                     }
-                    _ => break,
+                    Some(c) => break c.runtime_gpu.clone(),
                 }
             }
+        };
+        let mut env = env;
+        if let Some(ref gpu) = runtime_gpu {
+            exec_security.2.extend(gpu.exec_group_lines());
+            super::gpu::merge_env(&mut env, gpu);
+        }
+        for e in &config.env {
+            let key = e.split('=').next().unwrap_or_default();
+            env.retain(|x| x.split('=').next() != Some(key));
+            env.push(e.clone());
         }
         let started = self.container_link(&container_id).and_then(|vm| {
             vm.exec(&container_id, exec_id, &config.argv, &env, &config.cwd, &config.user, flags, caps, &exec_security.2)
@@ -16063,6 +16106,7 @@ mod layer_gc_tests {
                 lifecycle: Arc::new(Mutex::new(0)),
                 names_sync: Arc::default(),
                 start_gate: Arc::default(),
+                runtime_gpu: None,
                 link: LinkId::AGENT,
                 id: id.into(),
                 name: format!("c-{id}"),
@@ -17104,6 +17148,7 @@ mod volume_remove_tests {
             lifecycle: Arc::new(Mutex::new(0)),
             names_sync: Arc::default(),
             start_gate: Arc::default(),
+            runtime_gpu: None,
             link: LinkId::AGENT,
             id: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
             name: "full-container".into(),
@@ -17591,6 +17636,7 @@ mod exit_forwards_tests {
                 lifecycle: Arc::new(Mutex::new(0)),
                 names_sync: Arc::default(),
                 start_gate: Arc::default(),
+                runtime_gpu: None,
                 link: LinkId::AGENT,
                 id: "k8s00000000000000000000000000000".into(),
                 name: "kiri-k8s".into(),

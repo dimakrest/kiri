@@ -127,6 +127,10 @@ mod setup_win;
 #[cfg(unix)]
 mod usb;
 #[cfg(unix)]
+mod gpu_cli;
+#[cfg(unix)]
+mod dra_plugin;
+#[cfg(unix)]
 mod stale;
 #[cfg(unix)]
 mod storage_cli;
@@ -198,6 +202,7 @@ const USAGE_LINES: &[&str] = &[
     "       kiri share PORT|CONTAINER [--name N] [--auth USER:PASS|PASSCODE] | share login | logout | status",
     "       kiri k8s start [--use] | stop | status | delete | set [--lan on|off] [--tls-san NAME,…] [--port N] [--version TAG|default] [--k3s-arg ARG]… [--clear-k3s-args]",
     "       kiri usb [list] | attach DEVICE | detach DEVICE   USB devices for containers, beta (Mac: pass through to the VM)",
+    "       kiri gpu [status | enable | disable | setup | inference | test]   GPU passthrough, Metal bridge, and Linux CDI setup",
     "       kiri machine create NAME [--distro D] | list | shell NAME | stop | delete NAME",
     #[cfg(target_os = "linux")]
     "       kiri node enable [--yes] | disable [--yes]   Kiri as a Kubernetes node's runtime (systemd hosts)",
@@ -322,6 +327,8 @@ enum Command<'a> {
     Keeper(&'a [String]),
     #[cfg(unix)]
     Usb(&'a [String]),
+    #[cfg(unix)]
+    Gpu(&'a [String]),
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     Import(&'a [String]),
     #[cfg(target_os = "macos")]
@@ -416,6 +423,8 @@ impl<'a> Command<'a> {
             Some("keeper") => Some(Command::Keeper(&args[1..])),
             #[cfg(unix)]
             Some("usb") => Some(Command::Usb(&args[1..])),
+            #[cfg(unix)]
+            Some("gpu") => Some(Command::Gpu(&args[1..])),
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             Some("import") => Some(Command::Import(&args[1..])),
             #[cfg(target_os = "macos")]
@@ -664,6 +673,8 @@ fn main() -> ExitCode {
         Some(Command::Keeper(rest)) => keeper_cli::run(rest),
         #[cfg(unix)]
         Some(Command::Usb(rest)) => usb::run(rest),
+        #[cfg(unix)]
+        Some(Command::Gpu(rest)) => gpu_cli::run(rest),
         #[cfg(any(target_os = "macos", windows))]
         Some(Command::Import(rest)) => import::run(rest),
         #[cfg(target_os = "linux")]
@@ -1167,6 +1178,7 @@ mod tests {
             &["machine", "shell"],
             &["usb"],
             &["usb", "attach"],
+            &["gpu"],
             &["diag"],
             &["diag", "logs"],
             &["diag", "report"],

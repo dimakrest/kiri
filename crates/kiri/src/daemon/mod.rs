@@ -30,6 +30,8 @@ mod events;
 mod filter;
 mod filters;
 mod gc;
+pub(crate) mod gpu;
+pub(crate) mod gpu_bridge;
 mod ingest;
 mod grpc;
 mod health;
@@ -409,6 +411,7 @@ pub fn run(_args: &[String]) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     selinux::init();
     mirror::init_listener();
+    gpu_bridge::init();
     let engine = engine::Engine::boot(store)
         .map_err(|e| enrich_rofs(e, Some(&root)))
         .inspect_err(|e| diag::error!("engine did not start", error = e))?;
@@ -554,6 +557,7 @@ pub fn run(_args: &[String]) -> io::Result<()> {
             ws.remove_socket_files();
         }
         crate::forge_mgr::shutdown_worker();
+        gpu_bridge::shutdown();
         if let Some(s) = &ctrd_socket {
             let _ = std::fs::remove_file(s);
         }

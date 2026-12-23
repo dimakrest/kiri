@@ -38,6 +38,8 @@
 
 ---
 
+> **Kiri 0.3.4 is out!** GPU passthrough (Beta) across macOS, Windows and Linux (`--gpus`, CDI, Apple Silicon Metal bridge & inference proxy, Kubernetes 1.37 DRA), faster macOS bind mounts with persistent ownership, opt-in nested virtualization (`/dev/kvm`), built-in `docker-credential-osxkeychain`, and Docker API 1.48. Read the [release post](https://runkiri.com/blog/posts/kiri-0-3-4/), [release notes](docs/releases/0.3.4.md), or download from [GitHub Releases](https://github.com/libracoder/kiri/releases/tag/v0.3.4).
+
 ## Before you begin
 
 Make sure you have one of:
@@ -60,9 +62,9 @@ Or download the installer for your system:
 
 | Platform | Get it |
 |----------|--------|
-| macOS 12.3+ (Apple silicon or Intel) | `.dmg` from [runkiri.com/releases](https://runkiri.com/releases/), or Homebrew on macOS 14+: `brew install --cask libracoder/kiri/kiri` (app) / `brew install libracoder/kiri/kiri` (CLI formula) |
+| macOS 12.3+ (Apple silicon or Intel) | `.dmg` from [runkiri.com/releases](https://runkiri.com/releases/), or Homebrew: `brew install --cask libracoder/kiri/kiri` (app) / `brew install libracoder/kiri/kiri` (CLI formula) |
 | Windows 10 and 11 (x86-64 or Arm, through WSL 2) | `.msi` from [runkiri.com/releases](https://runkiri.com/releases/) |
-| Linux (Ubuntu, Fedora, NixOS and others) | `.deb` or `.rpm` from [runkiri.com/releases](https://runkiri.com/releases/), or `github:libracoder/kiri` Nix flake (`services.kiri.enable = true;`) |
+| Linux (Ubuntu, Fedora, NixOS and others) | `.deb`, `.rpm`, or `.AppImage` from [runkiri.com/releases](https://runkiri.com/releases/), or `github:libracoder/kiri` Nix flake (`services.kiri.enable = true;`) |
 
 The first time you open Kiri, it sets up a `kiri` Docker context. Kiri updates itself, and checks each new release's signature first.
 
@@ -139,6 +141,7 @@ Docker's commands also work as `kiri` commands (`kiri run`, `kiri ps`,
 | **Kubernetes** | `kiri k8s start`: a single-node k3s cluster, ready in about 20 s, as the `kiri` kubectl context. LoadBalancer services are published on `localhost`. |
 | **Linux machines** | `kiri machine create dev --distro ubuntu`: your user, sudo and your home folder at the same path, with systemd if you want it. |
 | **Share** | `kiri share 3000` puts a local port or a container on the internet. |
+| **GPU passthrough (beta)** | Pass host GPUs with `--gpus` or CDI: Apple Silicon Metal bridge & local inference proxy on macOS, WSL 2 DirectX/CUDA on Windows, and CDI + Kubernetes 1.37 DRA on Linux. |
 | **USB devices (beta)** | Hand a serial adapter, a Zigbee stick or a development board to your containers. |
 | **Memory** | A balloon gives unused memory back while running, and the VM sleeps after 60 s idle. |
 | **The window** | Containers, images, volumes and networks, each container with live logs, a command line and its files. A menu bar item shows what's running. |
@@ -189,6 +192,7 @@ Kiri's own commands:
 | `kiri share PORT\|CONTAINER [--name N]` | Share a local port or container on the internet |
 | `kiri import [orbstack \| desktop-linux]` | Bring images, volumes and containers over (macOS and Windows) |
 | `kiri domains [set --http N --https N \| reset] [--json]` | The ports local domains answer on |
+| `kiri gpu status [--json] \| enable \| disable \| test \| setup \| dra-plugin \| dra-manifest` | GPU passthrough (beta), Linux CDI setup, and Kubernetes 1.37 DRA plugin |
 | `kiri usb [list [--json]] \| attach DEVICE \| detach DEVICE` | USB devices for containers (beta) |
 | `kiri build-with [docker \| kiri]` | Which builder `docker build` uses |
 | `kiri builder use [kiri \| buildkit]` | Which builder `kiri build` uses: Kiri's own builder in the engine (`kiri`, off by default; a build it cannot do yet goes to BuildKit), or Kiri's BuildKit (`buildkit`). `kiri build --builder kiri\|buildkit` picks for one build. It does not change `docker build` |

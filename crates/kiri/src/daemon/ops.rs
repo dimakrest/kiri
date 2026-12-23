@@ -849,16 +849,17 @@ fn event_matches(f: &super::filters::Filters, ev: &Value) -> bool {
     let scope = ev["scope"].as_str().unwrap_or("local");
     let image_name = if typ == "image" { attrs["name"].as_str() } else { attrs["image"].as_str() };
     let image_familiar = f.values("image").and_then(|_| image_name.and_then(familiar_image_name));
+    let id_or_name = |v: &str| actor.starts_with(v) || name.starts_with(v);
     f.any("type", |v| v == typ)
         && f.any("event", |v| action == v || action.split(':').next() == Some(v))
-        && f.any("container", |v| typ == "container" && (actor.starts_with(v) || name == v))
+        && f.any("container", |v| typ == "container" && id_or_name(v))
         && f.any("image", |v| {
             actor == v || image_name.is_some_and(|n| n == v) || image_familiar.as_deref() == Some(v)
         })
-        && f.any("network", |v| typ == "network" && (actor.starts_with(v) || name == v))
-        && f.any("volume", |v| typ == "volume" && actor == v)
+        && f.any("network", |v| typ == "network" && id_or_name(v))
+        && f.any("volume", |v| typ == "volume" && id_or_name(v))
         && f.any("scope", |v| v == scope)
-        && f.any("daemon", |v| typ == "daemon" && (actor.starts_with(v) || name == v))
+        && f.any("daemon", |v| typ == "daemon" && id_or_name(v))
         && f.labels(attrs)
 }
 
@@ -1095,6 +1096,47 @@ mod events_tests {
         assert!(replayed(&recent, &parse(r#"{"daemon":["other"]}"#), Some(0.0), None).is_empty());
         drop(engine);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Kiri matches container, network, volume and daemon filters against prefixes
+    /// of the actor's ID or name (as in Docker's fuzzy match), while keeping each
+    /// filter scoped to its own event type.
+    #[test]
+    fn events_name_filters_match_prefixes_like_docker() {
+        use super::event_matches;
+
+        let matches = |key: &str, value: &str, ev: &Value| {
+            let raw = json!({key: [value]}).to_string();
+            event_matches(&Filters::parse(Some(&raw)).unwrap(), ev)
+        };
+        let actors = ["container", "network", "volume", "daemon"].map(|typ| {
+            let ev = json!({
+                "Type": typ,
+                "Action": "create",
+                "Actor": {"ID": "0123abcd", "Attributes": {"name": "web-front", "image": "busybox:latest"}},
+                "scope": "local",
+            });
+            (typ, ev)
+        });
+        for (typ, ev) in &actors {
+            for value in ["web-front", "web-", "0123abcd", "0123", ""] {
+                assert!(matches(typ, value, ev), "{typ}={value}");
+            }
+            for value in ["front", "abcd", "web-front-2", "/web-front", "Web-"] {
+                assert!(!matches(typ, value, ev), "{typ}={value}");
+            }
+            for (other, _) in actors.iter().filter(|(other, _)| other != typ) {
+                assert!(!matches(other, "web-", ev), "{other} on {typ}");
+            }
+        }
+        // A volume's ID is its name, and its events carry no `name` attribute.
+        let volume = json!({"Type": "volume", "Action": "create", "Actor": {"ID": "pgdata", "Attributes": {"driver": "local"}}});
+        assert!(matches("volume", "pg", &volume));
+        assert!(matches("volume", "", &volume));
+        assert!(!matches("volume", "data", &volume));
+        assert!(!matches("volume", "Pg", &volume));
+        // `image` stays exact.
+        assert!(!matches("image", "busy", &actors[0].1));
     }
 }
 

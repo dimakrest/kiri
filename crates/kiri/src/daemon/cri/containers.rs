@@ -427,7 +427,9 @@ pub fn make(id: &str, pod: &PodRec, c: &pb::ContainerConfig, image: &kiri_image:
     }
     let cdi_names: Vec<String> = c.cdi_devices.iter().map(|d| d.name.clone()).collect();
     let cdi_requested = super::cdi::collect_requested(&cdi_names, &c.annotations);
-    let cdi_edits = super::cdi::resolve(&cdi_requested).map_err(invalid)?;
+    let has_gpu_cdi = cdi_requested.iter().any(|n| crate::daemon::gpu::is_gpu_cdi_name(n));
+    let (host_cdi, virtual_gpu) = crate::daemon::gpu::split_virtual_cdi_for_host(&cdi_requested).map_err(invalid)?;
+    let cdi_edits = super::cdi::resolve(&host_cdi).map_err(invalid)?;
     let linux = c.linux.clone().unwrap_or_default();
     let sc = linux.security_context.as_ref();
     let privileged = sc.is_some_and(|s| s.privileged);
@@ -595,6 +597,12 @@ pub fn make(id: &str, pod: &PodRec, c: &pb::ContainerConfig, image: &kiri_image:
         }
         if m.host_path.is_empty() {
             return Err(invalid(format!("mount {}: a host path is required", m.container_path)));
+        }
+        if crate::daemon::gpu::is_reserved_gpu_sock_path(&m.host_path, false) {
+            return Err(invalid(format!(
+                "mount {}: host path {:?} is reserved for Kiri GPU passthrough; request a GPU via CDI/DRA instead",
+                m.container_path, m.host_path
+            )));
         }
         let prop_opt = match m.propagation {
             x if x == pb::MountPropagation::PropagationPrivate as i32 => "rprivate",
@@ -772,6 +780,16 @@ pub fn make(id: &str, pod: &PodRec, c: &pb::ContainerConfig, image: &kiri_image:
             }
         }
     }
+    if let Some(ref vgpu) = virtual_gpu {
+        for kv_str in &vgpu.env {
+            if let Some((k, _)) = kv_str.split_once('=') {
+                let prefix = format!("{k}=");
+                if !env_list.iter().any(|e| e.starts_with(&prefix)) {
+                    env_list.push(kv_str.clone());
+                }
+            }
+        }
+    }
     let mut process = json!({
         "terminal": c.tty,
         "user": {"uid": uid, "gid": gid},
@@ -861,6 +879,8 @@ pub fn make(id: &str, pod: &PodRec, c: &pb::ContainerConfig, image: &kiri_image:
         device_specs,
         supplemental_groups_strict,
         selinux_opts,
+        gpu_device_requests: virtual_gpu.map(|v| v.device_requests),
+        has_gpu_cdi,
         ..Default::default()
     };
     Ok(Made { oci, rec })
@@ -1135,7 +1155,17 @@ pub fn create(ctx: &Ctx, r: pb::CreateContainerRequest, peer: Option<Peer>) -> R
     made.rec.args = made.oci["process"]["args"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
     // Lowered now, so a refused config fails here and not at start; so is
     // a seccomp profile Kiri cannot compile for the container's capabilities.
-    let _lowered = lower_for_create(&made.oci, &id, &found.image.name)?;
+    let lowered = lower_for_create(&made.oci, &id, &found.image.name)?;
+    let cdi_names_all: Vec<String> = config.cdi_devices.iter().map(|d| d.name.clone()).collect();
+    let cdi_requested_all = super::cdi::collect_requested(&cdi_names_all, &config.annotations);
+    crate::daemon::gpu::check_gpu_enabled_for_cdi(&cdi_requested_all).map_err(invalid)?;
+    if let Some(ref reqs) = made.rec.gpu_device_requests {
+        crate::daemon::gpu::resolve_request_for_host(
+            &json!({"DeviceRequests": reqs}),
+            lowered.spec.privileged,
+        )
+        .map_err(invalid)?;
+    }
     host_dirs(&made.rec.mounts, peer.as_ref());
 
     // The snapshot: the image's chain, and a writable one on it. Under a
@@ -1548,6 +1578,13 @@ fn resolve_cri_log_target(pod_log_dir: &str, log_path: &str, peer: Option<&Peer>
 
 #[allow(clippy::result_large_err)]
 fn start_inner(ctx: &Ctx, c: &CtrRec, pod: &PodRec, peer: Option<Peer>) -> Result<(), Status> {
+    if (c.has_gpu_cdi || c.gpu_device_requests.is_some())
+        && !crate::daemon::gpu_bridge::load_config().enabled
+    {
+        return Err(Status::failed_precondition(
+            "GPU support is disabled in Kiri; run `kiri gpu enable` to enable it",
+        ));
+    }
     let opener = peer.clone().map(|peer| Opener { peer, engine: ctx.engine.clone() });
     if !c.log_path.is_empty() && opener.is_none() {
         return Err(Status::permission_denied("a log path from an unknown client"));
@@ -1589,6 +1626,7 @@ fn start_inner(ctx: &Ctx, c: &CtrRec, pod: &PodRec, peer: Option<Peer>) -> Resul
     };
     let supplemental_groups_strict = c.supplemental_groups_strict;
     let selinux_opts = c.selinux_opts.clone();
+    let gpu_device_requests = c.gpu_device_requests.clone();
     let userns_map = pod
         .userns_pod
         .then(|| super::pods::userns_map_json(&pod.userns_uids, &pod.userns_gids));
@@ -1643,6 +1681,9 @@ fn start_inner(ctx: &Ctx, c: &CtrRec, pod: &PodRec, peer: Option<Peer>) -> Resul
                         .map(|(host, container, perms)| json!({"PathOnHost": host, "PathInContainer": container, "CgroupPermissions": perms}))
                         .collect::<Vec<_>>()
                 );
+            }
+            if let Some(reqs) = gpu_device_requests {
+                spec.host_opts["DeviceRequests"] = reqs;
             }
             // The image's VOLUMEs go BEFORE explicit CRI mounts and image
             // volumes (matching containerd and CRI-O) so explicit kubelet
@@ -3070,5 +3111,39 @@ mod tests {
             .filter_map(|v| v.as_i64())
             .collect();
         assert!(gids.contains(&44), "{gids:?}");
+
+        // CRI rejects bind mounts targeting the reserved GPU bridge directory,
+        // including non-normalized paths like `//run/kiri-gpu` or `/run/x/../kiri-gpu`.
+        for bad in ["/run/kiri-gpu/gpu.sock", "//run/kiri-gpu/gpu.sock", "/run/./kiri-gpu", "/run/x/../kiri-gpu/gpu.sock"] {
+            let mut cfg_gpu_smuggle = base_cfg();
+            cfg_gpu_smuggle.mounts.push(pb::Mount {
+                container_path: "/steal".into(),
+                host_path: bad.into(),
+                ..Default::default()
+            });
+            assert!(make("c_gpu_smuggle", &pod, &cfg_gpu_smuggle, &image, &no_lh).is_err(), "{bad}");
+        }
+
+        // Built-in Kiri virtual GPU CDI maps to CtrRec.gpu_device_requests cleanly.
+        let mut cfg_vgpu = base_cfg();
+        let want_cdi = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            "gpu.runkiri.com/apple=metal"
+        } else {
+            "gpu.runkiri.com/gpu=all"
+        };
+        cfg_vgpu.cdi_devices = vec![pb::CdiDevice { name: want_cdi.into() }];
+        if !cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+            let made_vgpu = make("c_vgpu", &pod, &cfg_vgpu, &image, &no_lh).unwrap();
+            assert!(made_vgpu.rec.gpu_device_requests.is_some());
+            if want_cdi == "gpu.runkiri.com/apple=metal" {
+                let vgpu_env: Vec<&str> = made_vgpu.oci["process"]["env"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .collect();
+                assert!(vgpu_env.contains(&"KIRI_GPU_MODE=metal"), "{vgpu_env:?}");
+            }
+        }
     }
 }

@@ -1681,6 +1681,56 @@ fn router_ports(set: Option<serde_json::Value>) {
     emit(v.to_string());
 }
 
+/// Settings -> GPU: reads (or updates, then reads) GPU passthrough and bridge state.
+fn gpu_status(set: Option<serde_json::Value>) {
+    let saved = if let Some(body) = set {
+        match client::request("POST", "/kiri/gpu", Some(&body)) {
+            Ok(r) if r.ok() => {
+                emit(notice("ok", &tr("GPU settings saved")));
+                Some(true)
+            }
+            Ok(r) => {
+                emit(notice("error", &trf("Could not save: {error}", &[("error", &r.error())])));
+                Some(false)
+            }
+            Err(e) => {
+                emit(notice("error", &trf("Could not save: {error}", &[("error", &e)])));
+                Some(false)
+            }
+        }
+    } else {
+        None
+    };
+    let mut v = client::get("/kiri/gpu").unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}));
+    v["type"] = "gpu".into();
+    if let Some(ok) = saved {
+        v["saved"] = ok.into();
+    }
+    emit(v.to_string());
+}
+
+/// Settings > GPU: runs the daemon's live GPU self-test.
+fn gpu_test() {
+    let mut v = match client::request("POST", "/kiri/gpu/test", Some(&serde_json::json!({}))) {
+        Ok(r) if r.ok() => r.json(),
+        Ok(r) => serde_json::json!({"ok": false, "error": r.error()}),
+        Err(e) => serde_json::json!({"ok": false, "error": e.to_string()}),
+    };
+    v["type"] = "gputest".into();
+    emit(v.to_string());
+}
+
+/// Settings -> GPU: probes local loopback ports for inference servers.
+fn gpu_detect() {
+    let mut v = match client::request("POST", "/kiri/gpu/detect", Some(&serde_json::json!({}))) {
+        Ok(r) if r.ok() => r.json(),
+        Ok(r) => serde_json::json!({"error": r.error()}),
+        Err(e) => serde_json::json!({"error": e.to_string()}),
+    };
+    v["type"] = "gpudetect".into();
+    emit(v.to_string());
+}
+
 /// Settings → Storage: reads current location, space, and migration state.
 fn storage_status() {
     match client::get_background("/kiri/storage") {
@@ -4185,6 +4235,24 @@ fn handle_with(
         "setrouterports" => {
             let body = msg.value;
             std::thread::spawn(move || router_ports(Some(body)));
+            Ok(())
+        }
+        // Settings -> GPU: passthrough state, live self-test, inference probe.
+        "gpu" => {
+            std::thread::spawn(|| gpu_status(None));
+            Ok(())
+        }
+        "setgpu" => {
+            let body = msg.value;
+            std::thread::spawn(move || gpu_status(Some(body)));
+            Ok(())
+        }
+        "gputest" => {
+            std::thread::spawn(gpu_test);
+            Ok(())
+        }
+        "gpudetect" => {
+            std::thread::spawn(gpu_detect);
             Ok(())
         }
         // Settings → Storage: data directory location, validation, and moving.

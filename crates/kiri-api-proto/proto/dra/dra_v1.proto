@@ -1,0 +1,48 @@
+// Apache-2.0 - Kubernetes 1.37 Dynamic Resource Allocation (DRA) kubelet plugin v1 API
+// (k8s.io/kubelet/pkg/apis/dra/v1/api.proto)
+syntax = "proto3";
+
+package k8s.io.kubelet.pkg.apis.dra.v1;
+
+service DRAPlugin {
+  rpc NodePrepareResources(NodePrepareResourcesRequest) returns (NodePrepareResourcesResponse) {}
+  rpc NodeUnprepareResources(NodeUnprepareResourcesRequest) returns (NodeUnprepareResourcesResponse) {}
+}
+
+message NodePrepareResourcesRequest {
+  repeated Claim claims = 1;
+}
+
+message NodePrepareResourcesResponse {
+  map<string, NodePrepareResourceResponse> claims = 1;
+}
+
+message NodePrepareResourceResponse {
+  repeated Device devices = 1;
+  string error = 2;
+}
+
+message NodeUnprepareResourcesRequest {
+  repeated Claim claims = 1;
+}
+
+message NodeUnprepareResourcesResponse {
+  map<string, NodeUnprepareResourceResponse> claims = 1;
+}
+
+message NodeUnprepareResourceResponse {
+  string error = 1;
+}
+
+message Claim {
+  string namespace = 1;
+  string uid = 2;
+  string name = 3;
+}
+
+message Device {
+  repeated string request_names = 1;
+  string pool_name = 2;
+  string device_name = 3;
+  repeated string cdi_device_ids = 4;
+}

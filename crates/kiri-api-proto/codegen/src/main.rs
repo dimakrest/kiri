@@ -34,6 +34,8 @@ const PROTOS: &[&str] = &[
     "events/task.proto",
     "api.proto",
     "grpc/health/v1/health.proto",
+    "dra/pluginregistration.proto",
+    "dra/dra_v1.proto",
 ];
 
 fn main() -> std::io::Result<()> {

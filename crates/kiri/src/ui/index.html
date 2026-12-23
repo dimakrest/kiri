@@ -295,6 +295,10 @@ body.picking .ltabs { display: none; }
 .ltab.bad .n { color: var(--red-text); }
 .ltab i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
 .ltab i.moss { background: var(--moss); } .ltab i.red { background: var(--red); } .ltab i.sun { background: var(--sun); }
+.ltab.gpu svg { width: 13px; height: 13px; fill: currentColor; flex: none; }
+.ltab.gpu[aria-pressed=true] { color: var(--text); background: color-mix(in srgb, var(--moss) 16%, transparent); border-color: color-mix(in srgb, var(--moss) 55%, transparent); }
+.ltab.gpu[aria-pressed=true] svg { color: var(--moss-text); }
+.ltabs .vsep { width: 1px; height: 18px; background: var(--line); margin: 0 2px; flex: none; }
 .toolbar .sub { white-space: nowrap; }
 .hright { display: flex; align-items: center; gap: 8px; }
 .hright .btn svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
@@ -535,6 +539,15 @@ td.r, th.r { text-align: var(--end); }
 .tag { display: inline-block; max-width: min(160px, 100%); box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; padding: 1px 7px; border-radius: 99px; background: var(--raised); border: 1px solid var(--line); font-size: var(--fs-small); color: var(--muted); }
 .tag.none { color: var(--sun-text); border-color: color-mix(in srgb, var(--sun) 35%, var(--line)); background: color-mix(in srgb, var(--sun) 8%, var(--raised)); }
 .tag.beta { margin-inline-start: 6px; border-radius: 4px; font-weight: 500; color: var(--sun-text); border-color: color-mix(in srgb, var(--sun) 45%, var(--line)); background: color-mix(in srgb, var(--sun) 10%, var(--raised)); }
+.tag.gpu { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 6px; padding: 1px 6px; border-radius: 99px; font-size: var(--fs-small); font-weight: 500; color: var(--moss-text); border: 1px solid color-mix(in srgb, var(--moss) 42%, transparent); background: color-mix(in srgb, var(--moss) 11%, transparent); cursor: pointer; vertical-align: middle; }
+button.tag.gpu:hover { border-color: color-mix(in srgb, var(--moss) 70%, transparent); background: color-mix(in srgb, var(--moss) 18%, transparent); }
+span.tag.gpu { cursor: default; }
+.tag.gpu svg { width: 11px; height: 11px; fill: currentColor; flex: none; }
+.tag.gpu.off { color: var(--muted); border-color: var(--line); background: var(--raised); }
+.name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.name-row .link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name-row .k8s-mark, .name-row .tag.gpu { flex: none; margin-inline-start: 0; }
+.settings .tabs button .tag.beta { margin-inline-start: auto; padding: 0 6px; line-height: 16px; }
 .pref .d .link { display: inline; padding: 0; border: 0; background: none; color: var(--blue-light); font: inherit; cursor: pointer; text-decoration: none; }
 .pref .d .link:hover { text-decoration: underline; }
 /* Images' Used by: how many containers, then a small box per state (Phosphor's
@@ -1218,7 +1231,7 @@ tr.row:hover td.actions .acts-row { background: linear-gradient(var(--fwd), tran
 .content:has(> .settings) { display: flex; flex-direction: column; overflow: hidden; padding-block: 0; padding-inline-end: 0; }
 .settings { flex: 1; min-height: 0; display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 28px; align-items: stretch; }
 .settings .tabs { display: grid; gap: 2px; align-content: start; padding-block: 4px 20px; overflow-y: auto; }
-.settings-body { min-width: 0; height: 100%; overflow-y: auto; overflow-x: hidden; padding-block: 4px calc(20px + var(--hold, 0px)); padding-inline-end: 24px; }
+.settings-body { min-width: 0; height: 100%; overflow-y: auto; overflow-x: hidden; padding-block: 4px calc(20px + var(--hold, 0px)); padding-inline: 4px 24px; margin-inline-start: -4px; }
 .settings-body > :is(.pane, .panes) { max-width: 652px; }
 .settings .tabs button { display: flex; align-items: center; gap: 9px; height: 31px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent;
                          color: var(--muted); font: 500 var(--fs) var(--ui-font); text-align: var(--start); cursor: pointer; }
@@ -1364,6 +1377,38 @@ button.st-chip { cursor: pointer; } button.st-chip:hover { border-color: color-m
 .st-opt b { font-weight: 600; color: var(--text); }
 .st-opt small { grid-column: 2; color: var(--muted); font-size: var(--fs-small); }
 @media (max-width: 520px) { .pref.st-pref { grid-template-columns: minmax(0, 1fr); } .pref.st-pref .st-acts { grid-row: auto; grid-column: 1; justify-content: flex-start; margin-top: 8px; } }
+/* Settings > GPU */
+.gpu-list { display: grid; gap: 6px; margin-top: 8px; }
+.gpu-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.gpu-field { flex: 1 1 220px; min-width: 0; }
+.gpu-res { display: flex; align-items: flex-start; gap: 6px; margin-top: 8px; font-size: var(--fs-small); color: var(--muted); overflow-wrap: anywhere; }
+.gpu-res svg { width: 13px; height: 13px; fill: currentColor; flex: none; margin-top: 1px; }
+.gpu-res.ok { color: var(--moss-text); }
+.gpu-res.err { color: var(--red-text); }
+.gpu-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.gpu-pill { display: inline-flex; align-items: center; gap: 6px; font: var(--fs-small) var(--mono-font); padding: 4px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+.gpu-pill b { font: 600 var(--fs-small) var(--ui-font); }
+.gpu-pill .muted { font-family: var(--ui-font); }
+.gpu-pill:hover { border-color: var(--blue); }
+.gpu-pill[aria-pressed=true] { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 10%, var(--panel)); }
+.gpu-cmds { display: grid; gap: 2px; margin-top: 6px; }
+.gpu-cmds .sockhint code { word-break: normal; overflow-wrap: break-word; }
+.gpu-dev .ico { color: var(--muted); }
+.gpu-dev .nm { display: grid; min-width: 0; gap: 1px; }
+.gpu-dev .nm b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gpu-dev .nm span { color: var(--muted); font-size: var(--fs-small); overflow-wrap: anywhere; }
+.gpu-dev .nm .mono { font-size: var(--fs-small); }
+.st-badge.ok { background: color-mix(in srgb, var(--moss) 18%, transparent); }
+.st-badge.warn { background: color-mix(in srgb, var(--sun) 20%, transparent); }
+.st-badge.off { background: var(--raised); color: var(--muted); }
+.gpu-specs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.gpu-specs .tag { font-family: var(--mono-font); color: var(--text); }
+.gpu-env { margin-top: -10px; }
+.gpu-sep { color: var(--faint); }
+.gpu-ic { width: 32px; padding: 0; color: var(--muted); }
+.gpu-ic svg { width: 15px; height: 15px; fill: currentColor; }
+.gpu-ic:hover:not(:disabled) { color: var(--text); }
+.gpu-ic.spin svg { animation: spin .8s linear infinite; }
 /* Chinese and Japanese break between any two characters: a short choice (关闭, 开启)
    stays on one line, as an English word does; Korean's too. Only in a CJK window,
    so English lays out as it did. */
@@ -3243,7 +3288,7 @@ function htmlVal(v) {
   return esc(v);
 }
 
-const ui = { acting: new Map(), gacting: new Map(), running: new Set(), launched: new Map(), runWatch: new Map(), need: null, probed: new Map(), probing: new Set(), why: new Map(), startErr: {}, fixed: null, openTab: null, listening: new Map(), starting: new Map(), scans: new Map(), scanf: { sev: "", fix: false, own: false }, view: "containers", vm: "stopped", containers: [], images: [], volumes: [], volSizes: {}, volSizesLoading: false, volSizesAt: 0, volSizesKey: "", volSizesInFlight: 0, networks: [], sort: { images: { key: "pulled", desc: true } }, filter: "", suffix: "kiri.localhost", collapsed: new Set(), res: null, resDraft: {}, storage: null, stErr: "", stReclaiming: false, stReclaimed: null, stPruning: false, stPruned: null, bset: null, bsetDraft: null, vmnet: null, shellPath: null, shellPathBusy: false, proxy: null, pxDraft: {}, rports: null, rpDraft: {}, rpAt: 0, regcfg: null, regBase: null, regDraft: { insecure: [], mirrors: [] }, regAdd: { insecure: "", mirrors: "" }, dockersock: null, sockTaking: false, ctxSwitching: false,
+const ui = { acting: new Map(), gacting: new Map(), running: new Set(), launched: new Map(), runWatch: new Map(), need: null, probed: new Map(), probing: new Set(), why: new Map(), startErr: {}, fixed: null, openTab: null, listening: new Map(), starting: new Map(), scans: new Map(), scanf: { sev: "", fix: false, own: false }, view: "containers", vm: "stopped", containers: [], images: [], volumes: [], volSizes: {}, volSizesLoading: false, volSizesAt: 0, volSizesKey: "", volSizesInFlight: 0, networks: [], sort: { images: { key: "pulled", desc: true } }, filter: "", suffix: "kiri.localhost", collapsed: new Set(), res: null, resDraft: {}, gpu: null, gpuBusy: false, gpuSavePending: 0, gpuSavedInf: null, gpuTest: null, gpuTesting: false, gpuDetect: null, gpuDetecting: false, gpuInfDraft: null, gpuRefreshing: false, gpuCheckedAt: 0, gpuCheckedTimer: null, gpuPicked: "", gpuOnly: { containers: false, compose: false }, storage: null, stErr: "", stReclaiming: false, stReclaimed: null, stPruning: false, stPruned: null, bset: null, bsetDraft: null, vmnet: null, shellPath: null, shellPathBusy: false, proxy: null, pxDraft: {}, rports: null, rpDraft: {}, rpAt: 0, regcfg: null, regBase: null, regDraft: { insecure: [], mirrors: [] }, regAdd: { insecure: "", mirrors: "" }, dockersock: null, sockTaking: false, ctxSwitching: false,
   imp: { sources: null, source: null, inv: null, picked: { images: new Set(), volumes: new Set(), containers: new Set() }, steps: {}, running: false, summary: "" },
   upd: null, updGateLeft: false, engineStale: null, staleHidden: false, restarting: null,
   forgeCheck: null, forgeUpdating: false, forgeUpdatingTarget: "", forgeCardHidden: false, forgeHiddenVer: "", forgeSnoozing: false, forgeJustUpdated: null,
@@ -5944,6 +5989,17 @@ function storageConfirm(c) {
   goBtn.focus();
 }
 
+function gpuInfUrl(u, isMac) {
+  if (isMac || !u) return u || "";
+  const port = u.split(":").pop() || "";
+  return /^\d+$/.test(port) ? `http://host.docker.internal:${port}` : u;
+}
+function clearGpuChecked() {
+  ui.gpuCheckedAt = 0;
+  clearTimeout(ui.gpuCheckedTimer);
+  ui.gpuCheckedTimer = null;
+}
+
 function renderSettings() {
   const tab = (id, icon, label) => `<button data-stab="${id}" aria-current="${prefs.tab === id}"><svg class="i" viewBox="0 0 256 256"><path d="${PH[icon]}"/></svg>${label}</button>`;
   const appearancePane = () => {
@@ -6062,8 +6118,197 @@ function renderSettings() {
       <span class="d">${tr("Stops the engine, removes Kiri's background service, CLI links and shell profile entries, and restores your previous Docker context ({cmd}).", { cmd: '<span class="mono">kiri setup --uninstall</span>' })}</span>
       <span class="pact"><button class="btn danger" data-uninstall>${tr("Uninstall Kiri…")}</button></span></div>` : ""}</div>`;
   };
-  const body = prefs.tab === "diagnostics" ? diagPane() : prefs.tab === "about" ? aboutPane() : prefs.tab === "domains" ? domainsPane() : prefs.tab === "resources" ? `<div class="panes">${enginePane()}${resourcesPane()}${wslPane()}</div>` : prefs.tab === "storage" ? storagePane() : prefs.tab === "network" ? networkPane() : prefs.tab === "builds" ? buildsPane() : prefs.tab === "registries" ? `<div class="panes">${loginsOn() ? registriesPane() : ""}${regListPane("insecure")}${regListPane("mirrors")}</div>` : prefs.tab === "kubernetes" ? kubernetesPane() : prefs.tab === "import" ? importPane() : appearancePane();
-  const html = `<div class="settings"><div class="tabs">${tab("appearance", "textaa", tr("Appearance"))}${tab("resources", "stack", tr("Resources"))}${tab("storage", "harddrive", tr("Storage"))}${tab("network", "globe", tr("Network"))}${tab("builds", "hammer", tr("Builds"))}${tab("registries", "lock", tr("Registries"))}${tab("kubernetes", "pods", "Kubernetes")}${tab("import", "stack", tr("Import"))}${tab("domains", "network", tr("Domains"))}${tab("diagnostics", "bug", tr("Diagnostics"))}${tab("about", "info", tr("About"))}</div>
+  const gpuPane = () => {
+    const head = `<h3 class="st-t"><span>GPU</span><span class="tag beta">${tr("Beta")}</span></h3>`;
+    const g = ui.gpu;
+    if (!g) return `<div class="pane">${head}<p class="muted">${tr("Loading…")}</p></div>`;
+    if (g.error) return `<div class="pane">${head}<p class="muted">${tr("Start Kiri to configure GPU passthrough. ({error})", { error: esc(g.error) })}</p></div>`;
+    const mono = (t) => `<span class="mono">${esc(t)}</span>`;
+    const ico = (k, cls = "i") => `<svg class="${cls}" viewBox="0 0 256 256" aria-hidden="true"><path d="${PH[k]}"/></svg>`;
+    const hintCmd = (h) => {
+      const m = (h || "").match(/`([^`]+)`/)?.[1]?.trim() || "";
+      return /^(?:sudo\s+)?kiri\s+gpu\b/.test(m) ? m : "";
+    };
+    const hintHtml = (h) => esc(h).replace(/`([^`]+)`/g, '<span class="mono">$1</span>');
+    const mac = g.backend === "apple-metal", wsl = g.backend === "wsl2", lin = g.backend === "linux-cdi", unsup = !mac && !wsl && !lin;
+    const devs = Array.isArray(g.devices) ? g.devices : [];
+    const badge = g.ready
+      ? `<span class="st-badge ok">${tr("Ready")}</span>`
+      : unsup ? `<span class="st-badge off">${tr("Unsupported")}</span>`
+      : g.enabled ? `<span class="st-badge warn">${tr("Not ready")}</span>` : `<span class="st-badge off">${tr("Off")}</span>`;
+
+    // 1. GPU passthrough
+    const hw = Array.isArray(g.detected_hardware) ? g.detected_hardware : [];
+    const linVendor = devs[0]?.vendor || (hw.some((p) => /kfd/.test(p)) ? "amd" : hw.some((p) => /nvidia/.test(p)) ? "nvidia" : hw.some((p) => /dri\/render/.test(p)) ? "intel" : "nvidia");
+    const sampleCdi = devs[0]?.cdi_name || (mac ? "gpu.runkiri.com/apple=metal" : wsl ? "gpu.runkiri.com/wsl=all" : linVendor === "amd" ? "amd.com/gpu=all" : linVendor === "intel" ? "intel.com/gpu=all" : "nvidia.com/gpu=all");
+    const passDesc = unsup
+      ? tr("GPU passthrough isn't supported on this computer.")
+      : g.enabled
+        ? (mac
+            ? tr("Containers can ask for the Apple GPU with {flag} or a CDI device such as {cdi}.", { flag: mono("--gpus all"), cdi: mono(sampleCdi) })
+            : wsl
+              ? tr("Containers can ask for the GPU through WSL2 with {flag} or a CDI device such as {cdi}.", { flag: mono("--gpus all"), cdi: mono(sampleCdi) })
+              : tr("Containers can ask for host GPUs with {flag} or a CDI device such as {cdi}.", { flag: mono("--gpus all"), cdi: mono(sampleCdi) }))
+        : tr("Off: containers that ask for a GPU are refused. Turn it on to pass GPUs through.");
+    const passRow = `<div class="pref">
+      <span class="t st-t"><span>${tr("GPU passthrough")}</span>${badge}</span>
+      <span class="d">${passDesc}</span>
+      ${offOn("data-gpuon", !unsup && !!g.enabled, tr("GPU passthrough"), { disabled: !!ui.gpuBusy || unsup })}
+    </div>`;
+
+    // 2. Conditional "GPU isn't ready" callout
+    const fix = hintCmd(g.hint);
+    const setupBox = !unsup && g.enabled && !g.ready && g.hint ? `<div class="st-box warn" role="status">
+      <div class="st-hd">${ico("warning")}<span>${tr("GPU isn't ready")}</span></div>
+      <p>${hintHtml(g.hint)}.</p>
+      <div class="st-row">${fix ? `<span class="sockhint"><code>${esc(fix)}</code>${copyBtn(fix, tr("command"))}</span>` : ""}<button class="btn sm" data-gpurefresh${ui.gpuRefreshing ? " disabled" : ""}>${tr("Check again")}</button></div>
+    </div>` : "";
+
+    // 3. GPU devices
+    const vendorName = (v) => (v === "apple" ? "Apple" : v === "nvidia" ? "NVIDIA" : v === "amd" ? "AMD" : v === "intel" ? "Intel" : v === "wsl" ? "WSL2" : String(v || ""));
+    const devList = devs.length
+      ? `<div class="gpu-list">${devs.map((d) => {
+          const mem = d.memory_mib ? (d.unified_memory ? tr("{size} unified memory", { size: gb(d.memory_mib) }) : gb(d.memory_mib)) : "";
+          const meta = [vendorName(d.vendor), mem].filter(Boolean).join(" · ");
+          const cdiPart = d.cdi_name && d.cdi_name !== d.name ? `${meta ? " · " : ""}${mono(d.cdi_name)}` : "";
+          return `<div class="st-chip gpu-dev">${ico("circuitry", "i ico")}<span class="nm"><b>${esc(d.name || "GPU")}</b><span>${esc(meta)}${cdiPart}</span></span><span class="v">${esc(d.backend || g.backend || "")}</span></div>`;
+        }).join("")}</div>`
+      : `<div class="gpu-list"><span>${tr("No GPU devices yet.")}${lin && hw.length ? ` ${tr("Found on this computer: {devices}.", { devices: hw.map(mono).join(", ") })}` : ""}</span></div>`;
+    const checkedNow = ui.gpuCheckedAt > 0 && Date.now() - ui.gpuCheckedAt < 60_000;
+    const checked = ui.gpuRefreshing ? `<span class="st-meta">${tr("Checking…")}</span>` : checkedNow ? `<span class="st-meta" data-gpuchecked>${tr("Checked just now.")}</span>` : "";
+    const t = ui.gpuTest;
+    const testHtml = ui.gpuTesting
+      ? `<div class="gpu-res">${rspin("sm plain")}<span>${mac ? tr("Running a Metal compute check through the bridge…") : tr("Checking the CDI devices and device nodes…")}</span></div>`
+      : t ? `<div class="gpu-res ${t.ok ? "ok" : "err"}">${ico(t.ok ? "checkcircle" : "xcircle")}<span>${esc(t.ok
+          ? (t.message || `${t.device || t.backend || "GPU"} · ${tr("OK")}${t.duration_us != null ? ` (${t.duration_us} us)` : ""}`)
+          : (t.error || tr("Failed")))}</span></div>` : "";
+    const devRow = `<div class="pref st-pref">
+      <span class="t">${tr("GPU devices")}</span>
+      <span class="d">${devList}${checked}${testHtml}</span>
+      <span class="st-acts">
+        <button class="btn gpu-ic${ui.gpuRefreshing ? " spin" : ""}" data-gpurefresh title="${tr("Refresh")}" aria-label="${tr("Refresh")}"${ui.gpuRefreshing ? " disabled" : ""}>${ico("regen", "")}</button>
+        <button class="btn" data-gputest${ui.gpuTesting || !g.enabled || unsup ? " disabled" : ""}>${ui.gpuTesting ? tr("Testing…") : tr("Test GPU")}</button>
+      </span>
+    </div>`;
+
+    // 4. How the GPU reaches containers (one row on every system, OS-native wording)
+    let pathRow = "", pathNote = "";
+    if (mac) {
+      const sock = g.bridge_socket || "~/.kiri/run/gpu.sock";
+      const st = g.external_bridge ? `<span class="pact kstate"><i class="on"></i>${tr("External")}</span>`
+        : g.ready ? `<span class="pact kstate"><i class="on"></i>${tr("Listening")}</span>`
+        : `<span class="pact kstate"><i></i>${g.enabled ? tr("Not listening") : tr("Off")}</span>`;
+      pathRow = `<div class="pref"><span class="t" data-parity="GPU access">${tr("GPU bridge")}</span>
+        <span class="d">${g.external_bridge
+          ? tr("Containers reach an external bridge at {host}, which containers see as {guest}.", { host: `<span class="mono st-path">${esc(sock)}</span>`, guest: mono("/run/kiri/gpu.sock") })
+          : tr("Kiri serves the Apple GPU at {host}, which containers see as {guest}.", { host: `<span class="mono st-path">${esc(sock)}</span>`, guest: mono("/run/kiri/gpu.sock") })}</span>${st}</div>`;
+      if (g.external_bridge) pathNote = `<p class="muted gpu-env">${tr("{var} points Kiri at another GPU bridge, so Kiri doesn't start its own.", { var: mono("KIRI_GPU_SOCK") })}</p>`;
+    } else if (wsl) {
+      const ok = devs.length > 0;
+      pathRow = `<div class="pref"><span class="t" data-parity="GPU access">${tr("WSL GPU driver")}</span>
+        <span class="d">${ok
+          ? tr("The Windows GPU driver's WSL2 support is in place: {dxg} and {lib}.", { dxg: mono("/dev/dxg"), lib: mono("/usr/lib/wsl/lib") })
+          : tr("Kiri needs the Windows GPU driver's WSL2 support: {dxg} and {lib}.", { dxg: mono("/dev/dxg"), lib: mono("/usr/lib/wsl/lib") })}</span>
+        <span class="pact kstate"><i class="${ok ? "on" : ""}"></i>${ok ? tr("Found") : tr("Missing")}</span></div>`;
+    } else if (lin) {
+      const specs = Array.isArray(g.cdi_specs) ? g.cdi_specs : [];
+      const n = specs.length;
+      const dirsList = Array.isArray(g.cdi_dirs) && g.cdi_dirs.length ? g.cdi_dirs.map(mono).join(", ") : `${mono("/etc/cdi")}, ${mono("/var/run/cdi")}`;
+      pathRow = `<div class="pref"><span class="t" data-parity="GPU access">${tr("CDI specs")}</span>
+        <span class="d">${n
+          ? tr("Kiri gives containers the devices these specs describe, read from {dirs}.", { dirs: dirsList })
+          : tr("No usable GPU spec in {dirs} yet.", { dirs: dirsList })}${n ? `<span class="gpu-specs">${specs.map((s) => `<span class="tag">${esc(s)}</span>`).join("")}</span>` : ""}</span>
+        <span class="pact kstate"><i class="${n ? "on" : ""}"></i>${n ? trn(n, "{n} spec", "{n} specs") : tr("None")}</span></div>`;
+      if (g.cdi_dirs_env) pathNote = `<p class="muted gpu-env">${tr("{var} sets where Kiri reads CDI specs ({dirs}), so the default directories are skipped.", { var: mono(g.cdi_dirs_env), dirs: dirsList })}</p>`;
+    } else {
+      pathRow = `<div class="pref"><span class="t" data-parity="GPU access">${tr("GPU access")}</span>
+        <span class="d">${tr("GPU passthrough requires Apple Silicon on macOS, WSL2 on Windows, or a CDI-capable GPU on Linux.")}</span>
+        <span class="pact kstate"><i></i>${tr("Unsupported")}</span></div>`;
+    }
+
+    // 5. Check from a container
+    const linCmds = linVendor === "amd"
+      ? [`docker run --rm --device ${sampleCdi} ubuntu ls -l /dev/kfd /dev/dri`,
+         "docker run --rm --gpus all ubuntu ls -l /dev/kfd /dev/dri"]
+      : linVendor === "intel"
+        ? [`docker run --rm --device ${sampleCdi} ubuntu ls -l /dev/dri`,
+           "docker run --rm --gpus all ubuntu ls -l /dev/dri"]
+        : [`docker run --rm --device ${sampleCdi} ubuntu nvidia-smi -L`,
+           "docker run --rm --gpus all ubuntu nvidia-smi"];
+    const cmds = mac
+      ? ["docker run --rm --gpus all curlimages/curl -s --unix-socket /run/kiri/gpu.sock http://kiri/v1/info",
+         "docker run --rm --gpus all curlimages/curl -s --unix-socket /run/kiri/gpu.sock http://kiri/v1/models"]
+      : wsl
+        ? ["docker run --rm --gpus all nvcr.io/nvidia/k8s/cuda-sample:nbody nbody -gpu -benchmark",
+           "docker run --rm --device gpu.runkiri.com/wsl=all ubuntu ls -l /dev/dxg /usr/lib/wsl/lib"]
+        : lin ? linCmds : [];
+    const cmdDesc = mac
+      ? tr("The first prints the GPU the bridge sees; the second lists the models your inference server offers.")
+      : wsl
+        ? tr("The first runs a short CUDA benchmark; the second shows the WSL2 GPU device.")
+        : linVendor === "nvidia"
+          ? tr("The first lists the GPUs a container gets; the second shows them in use.")
+          : tr("Containers can ask for host GPUs with {flag} or a CDI device such as {cdi}.", { flag: mono("--gpus all"), cdi: mono(sampleCdi) });
+    const cmdRow = cmds.length ? `<div class="pref"><span class="t">${tr("Check from a container")}</span>
+      <span class="d">${cmdDesc}<div class="gpu-cmds">${cmds.map((c) => `<span class="sockhint"><code>${esc(c)}</code>${copyBtn(c, tr("command"))}</span>`).join("")}</div></span></div>` : "";
+
+    // 6. Local inference server
+    const inf = g.inference || {};
+    const infCur = inf.upstream || "";
+    const infVal = ui.gpuInfDraft !== null ? ui.gpuInfDraft : infCur;
+    const infDirty = infVal.trim() !== infCur.trim();
+    const infEnv = inf.env || "";
+    const infLocked = !!infEnv;
+    const det = ui.gpuDetect;
+    const detHtml = det?.error
+      ? `<div class="gpu-res err">${ico("xcircle")}<span>${esc(det.error)}</span></div>`
+      : Array.isArray(det?.servers)
+        ? (det.servers.length
+          ? `<div class="gpu-pills">${det.servers.map((s) => {
+              const rawUrl = s.url || "";
+              const host = rawUrl.replace(/^https?:\/\//, "");
+              const n = Array.isArray(s.models) ? s.models.length : 0;
+              const pressed = mac ? infVal.trim() === rawUrl : ui.gpuPicked === gpuInfUrl(rawUrl, false);
+              return `<button class="gpu-pill" data-gpuinfpick="${esc(rawUrl)}" aria-pressed="${pressed}"${mac && infLocked ? " disabled" : ""}><b>${esc(s.name || "server")}</b>${esc(host)}${n ? ` <span class="muted">· ${trn(n, "{n} model", "{n} models")}</span>` : ""}</button>`;
+            }).join("")}</div>`
+          : `<div class="gpu-res">${tr("No local inference servers found.")}</div>`)
+        : "";
+    const infState = mac ? (infCur
+      ? `<div class="gpu-res"><span class="kstate"><i class="${inf.reachable ? "on" : "busy"}"></i>${inf.reachable ? tr("Answering") : tr("Not answering")}</span><span class="gpu-sep">·</span><span>${tr("Containers call {path} on {sock}.", { path: mono("http://kiri/v1/*"), sock: mono("/run/kiri/gpu.sock") })}</span></div>`
+      : `<div class="gpu-res"><span class="kstate"><i></i>${tr("None set")}</span><span class="gpu-sep">·</span><span>${tr("Requests to {path} get 503 until a server is set.", { path: mono("/v1/*") })}</span></div>`) : "";
+    const infDesc = mac
+      ? tr("Forward {path} requests from containers to a local llama.cpp, Ollama, or LM Studio server.", { path: mono("/v1/*") })
+      : tr("Detect local llama.cpp, Ollama, or LM Studio servers. Containers reach host services via {host}.", { host: mono("host.docker.internal") });
+    const infInput = mac
+      ? `<div class="gpu-row"><input class="field gpu-field" id="gpu-inf" value="${esc(infVal)}" placeholder="http://127.0.0.1:11434" aria-label="${tr("Local inference server")}" spellcheck="false" autocomplete="off"${infLocked ? " disabled" : ""}><button class="btn primary" data-gpuinfsave${ui.gpuBusy || infLocked || !infDirty ? " disabled" : ""}>${tr("Save")}</button><button class="btn" data-gpuinfclear${ui.gpuBusy || infLocked || (!infCur && !infVal) ? " disabled" : ""}>${tr("Clear")}</button></div>`
+      : "";
+    const pickedUrl = !mac && ui.gpuPicked ? `<span class="sockhint"><code>${esc(ui.gpuPicked)}</code>${copyBtn(ui.gpuPicked, tr("URL"))}</span>` : "";
+    const infRow = `<div class="pref st-pref">
+      <span class="t">${tr("Local inference server")}</span>
+      <span class="d">${infDesc}${infInput}${infState}${detHtml}${pickedUrl}</span>
+      <span class="st-acts">
+        <button class="btn" data-gpudetect${ui.gpuDetecting ? " disabled" : ""}>${ui.gpuDetecting ? tr("Checking…") : tr("Detect")}</button>
+      </span>
+    </div>`;
+    const infNote = infLocked ? `<p class="muted gpu-env">${tr("{var} sets the inference server, so it can't be changed here.", { var: mono(infEnv) })}</p>` : "";
+
+    // 7. Kubernetes DRA
+    const draRow = `<div class="pref">
+      <span class="t">${tr("Kubernetes DRA")}</span>
+      <span class="d">${tr("Expose host GPUs on Linux or WSL kubelet nodes with Kiri's built-in DRA plugin.")}
+        <div class="gpu-cmds">
+          <span class="sockhint"><code>kiri gpu dra-plugin --kubeconfig ~/.kube/config</code>${copyBtn("kiri gpu dra-plugin --kubeconfig ~/.kube/config", tr("command"))}</span>
+          <span class="sockhint"><code>kiri gpu dra-manifest --node &lt;node&gt; | kubectl apply -f -</code>${copyBtn("kiri gpu dra-manifest --node <node> | kubectl apply -f -", tr("command"))}</span>
+        </div>
+      </span>
+    </div>`;
+
+    return `<div class="pane">${head}${passRow}${setupBox}${devRow}${pathRow}${pathNote}${cmdRow}${infRow}${infNote}${draRow}
+      <p class="muted">${tr("{cmd} shows the same report in a terminal. Changes apply at once; running containers keep the GPU they started with.", { cmd: mono("kiri gpu status") })}</p>
+    </div>`;
+  };
+  const body = prefs.tab === "diagnostics" ? diagPane() : prefs.tab === "about" ? aboutPane() : prefs.tab === "domains" ? domainsPane() : prefs.tab === "resources" ? `<div class="panes">${enginePane()}${resourcesPane()}${wslPane()}</div>` : prefs.tab === "gpu" ? gpuPane() : prefs.tab === "storage" ? storagePane() : prefs.tab === "network" ? networkPane() : prefs.tab === "builds" ? buildsPane() : prefs.tab === "registries" ? `<div class="panes">${loginsOn() ? registriesPane() : ""}${regListPane("insecure")}${regListPane("mirrors")}</div>` : prefs.tab === "kubernetes" ? kubernetesPane() : prefs.tab === "import" ? importPane() : appearancePane();
+  const html = `<div class="settings"><div class="tabs">${tab("appearance", "textaa", tr("Appearance"))}${tab("resources", "stack", tr("Resources"))}${tab("gpu", "circuitry", `GPU<span class="tag beta">${tr("Beta")}</span>`)}${tab("storage", "harddrive", tr("Storage"))}${tab("network", "globe", tr("Network"))}${tab("builds", "hammer", tr("Builds"))}${tab("registries", "lock", tr("Registries"))}${tab("kubernetes", "pods", "Kubernetes")}${tab("import", "stack", tr("Import"))}${tab("domains", "network", tr("Domains"))}${tab("diagnostics", "bug", tr("Diagnostics"))}${tab("about", "info", tr("About"))}</div>
     <div class="settings-body">${body}</div></div>`;
   // The container lists arrive every few seconds; rebuilding an unchanged page
   // closes an open menu. The font menus list names in the interface font: an
@@ -6100,6 +6345,14 @@ function renderSettings() {
     ui.rpDraft[k] = ev.target.value;
     const save = document.querySelector("#content [data-saverp]");
     if (save) save.disabled = !rpChanged();
+  });
+  $("gpu-inf")?.addEventListener("input", (ev) => {
+    ui.gpuInfDraft = ev.target.value;
+    const cur = ui.gpu?.inference?.upstream || "";
+    const save = document.querySelector("#content [data-gpuinfsave]");
+    const clear = document.querySelector("#content [data-gpuinfclear]");
+    if (save) save.disabled = !!ui.gpuBusy || ui.gpuInfDraft.trim() === cur.trim();
+    if (clear) clear.disabled = !!ui.gpuBusy || (!cur && !ui.gpuInfDraft);
   });
   $("reg-server")?.addEventListener("input", (ev) => { ui.reg.server = ev.target.value; regHintShow(); });
   document.querySelectorAll("#content [data-imp]").forEach((cb) => cb.addEventListener("change", (ev) => {
@@ -6163,7 +6416,7 @@ function show(view) {
   if (view === "compose") { cmp.open = null; cmp.asked = 0; cmpAsk(); }
   if (view === "usb") usbPoll();
   if (view === "share") { send("shares"); send("shareusage"); shPoll(); }
-  if (view === "settings") { if (!fontLists.families.length) send("fonts"); send("about"); send("logins"); send("resources"); send("storage"); send("diskusage"); send("dockersock"); send("proxy"); send("vmnet"); send("buildersettings"); send("nativebuild"); send("shellpath"); send("registryconfig"); send("routerports"); if (!ui.imp.sources) send("importsources"); if (prefs.tab === "diagnostics") diagOpen(); }
+  if (view === "settings") { clearGpuChecked(); if (!fontLists.families.length) send("fonts"); send("about"); send("logins"); send("resources"); send("gpu"); send("storage"); send("diskusage"); send("dockersock"); send("proxy"); send("vmnet"); send("buildersettings"); send("nativebuild"); send("shellpath"); send("registryconfig"); send("routerports"); if (!ui.imp.sources) send("importsources"); if (prefs.tab === "diagnostics") diagOpen(); }
   render();
   // From the top, as a container's or pod's page opens: leaving a page scrolled
   // down (a long Terminal or Logs tab) otherwise opened the next view below its rows.
@@ -6413,8 +6666,12 @@ function sortBy(items, view, keys) {
   });
 }
 const match = (...fields) => !ui.filter || fields.some((f) => String(f || "").toLowerCase().includes(ui.filter.toLowerCase()));
-const matchContainer = (c) => match(c.Names[0], c.Image) ||
-  (c.Ports || []).some((p) => match(p.PublicPort, p.PrivatePort));
+const hasGpu = (c) => Array.isArray(c?.KiriGpu) && c.KiriGpu.length > 0;
+const matchContainer = (c) => {
+  if (match(c.Names[0], c.Image) || (c.Ports || []).some((p) => match(p.PublicPort, p.PrivatePort))) return true;
+  const q = ui.filter.trim().toLowerCase();
+  return hasGpu(c) && q.length >= 3 && (q === "gpu" || c.KiriGpu.some((d) => String(d || "").toLowerCase().includes(q)));
+};
 // The tab is said too, when it narrows the list as well.
 function noMatch(before = "") {
   const tab = LISTS[ui.view]?.tabs?.find(([k]) => k === tabOf(ui.view))?.[1];
@@ -6705,7 +6962,7 @@ function renderCompose() {
   const projects = cmp.list.projects || [];
   if (!kept("compose").length && !projects.length) return setHTML($("content"), html`<div class="empty"><h3>${tr("No Compose projects yet")}</h3><p>${raw(tr("Projects you start with {cmd} show up here once they have run on Kiri.", { cmd: "<code>docker compose up</code>" }))}</p></div>`);
   // The containers as Containers sorts them; a project sits where its first one lands.
-  const items = sortBy(listed("compose"), "compose", CONTAINER_SORT), all = tabOf("compose") === "all";
+  const items = sortBy(listed("compose"), "compose", CONTAINER_SORT), all = tabOf("compose") === "all" && !ui.gpuOnly.compose;
   // Under All only, as the tabs count containers: services with no container, and projects with none (after the rest).
   // A search takes every row alike: a container as on Containers, a service with no container by its name or image,
   // a project by its name (then all its rows). A project is drawn when any of its rows match, with only those under it.
@@ -7387,7 +7644,7 @@ function containerRow(c, member = false, o = {}) {
     const starting = !up && ui.starting.has(c.Id), enter = up && ui.starting.delete(c.Id) ? "enter" : "", roll = (a) => (ui.acting.get(c.Id)?.action === a ? " rolling" : "");
     const more = `${o.remove === false ? " data-noremove" : ""}${o.file ? ` data-mfile="${esc(project || "")}" data-svc="${esc(c.Labels?.["com.docker.compose.service"] || "")}"` : ""}`;
     return `<tr class="row${member ? " member" : ""}${chosen(v, c)}" data-rowopen="detail" data-key="${esc(c.Id)}"${pickAt(v, c)}>
-      ${pickCell(v, c)}<td><div class="name" data-detail="${esc(c.Id)}">${member ? `<span class="tree${member === "last" ? " last" : ""}" aria-hidden="true"></span>` : ""}<div class="tile-wrap">${tile(c.icon, "cube")}${reach ? `<span class="kbadge" title="${tr("Reachable at {addr}", { addr: esc(domain) })}">${KDOT}</span>` : ""}</div><div title="${esc(name)}"><span class="link">${esc(name)}</span>${isKiriK8s(c) ? `<span class="k8s-mark" title="${tr("Kiri's Kubernetes cluster")}" aria-label="Kubernetes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${K8S_LOGO}"/></svg></span>` : ""}${reach ? `<div class="sub-name"><button class="sub-addr" data-open="${esc(domain)}" title="${tr("Open {addr}", { addr: esc(domain) })}">${esc(domain.replace(/^https?:\/\//, ""))}</button></div>` : `<div class="sub-name" title="${esc(c.Image)}">${esc(refLabel(c.Image))}</div>`}</div></div></td>
+      ${pickCell(v, c)}<td><div class="name" data-detail="${esc(c.Id)}">${member ? `<span class="tree${member === "last" ? " last" : ""}" aria-hidden="true"></span>` : ""}<div class="tile-wrap">${tile(c.icon, "cube")}${reach ? `<span class="kbadge" title="${tr("Reachable at {addr}", { addr: esc(domain) })}">${KDOT}</span>` : ""}</div><div title="${esc(name)}"><div class="name-row"><span class="link">${esc(name)}</span>${isKiriK8s(c) ? `<span class="k8s-mark" title="${tr("Kiri's Kubernetes cluster")}" aria-label="Kubernetes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${K8S_LOGO}"/></svg></span>` : ""}${hasGpu(c) ? ((v === "compose" && cmp.open) ? `<span class="tag gpu${up ? "" : " off"}" title="${esc(tr("GPU: {devices}", { devices: c.KiriGpu.join(", ") }))}">${svgOf("circuitry")}GPU</span>` : `<button type="button" class="tag gpu${up ? "" : " off"}" data-rowgpu aria-pressed="${!!ui.gpuOnly[v]}" aria-label="${esc(tr("Filter GPU containers ({devices})", { devices: c.KiriGpu.join(", ") }))}" title="${esc(tr("GPU: {devices}", { devices: c.KiriGpu.join(", ") }))}">${svgOf("circuitry")}GPU</button>`) : ""}</div>${reach ? `<div class="sub-name"><button class="sub-addr" data-open="${esc(domain)}" title="${tr("Open {addr}", { addr: esc(domain) })}">${esc(domain.replace(/^https?:\/\//, ""))}</button></div>` : `<div class="sub-name" title="${esc(c.Image)}">${esc(refLabel(c.Image))}</div>`}</div></div></td>
       <td class="clip col-state">${statusPill(c)}</td>
       <td class="num nowrap">${ports(c, 1) || '<span class="muted">—</span>'}</td>
       ${shareOn() ? `<td class="col-share">${shareCell(c, name)}</td>` : ""}
@@ -10887,6 +11144,46 @@ window.kiri = {
       case "importstep": ctxStep(e); ui.imp.steps[`${e.kind}/${e.name}`] = e; if (e.state !== "running") ui.imp.picked[e.kind].delete(e.name); if (ui.view === "settings") render(); drawImportModal(); break;
       case "importdone": if (ctx.card?.total) { ctx.card.finished = true; drawCtxCard(); } ui.imp.running = false; ui.imp.summary = e.failed ? tr("Imported {done}; {failed} failed (hover “Failed” for why).", { done: e.done, failed: e.failed }) : trn(e.done, "Imported {n} item.", "Imported {n} items."); send("inventory", { name: ui.imp.source }); toast(e.failed ? "error" : "ok", ui.imp.summary); drawImportModal(); break;
       case "routerports": ui.rports = e; ui.rpDraft = {}; render(); break;
+      case "gpu": {
+        const answer = "saved" in e;
+        if (answer) {
+          ui.gpuSavePending = Math.max(0, ui.gpuSavePending - 1);
+          if (ui.gpuSavePending === 0) ui.gpuBusy = false;
+          if (e.saved === true && ui.gpuSavedInf !== null) {
+            // Only clear the inference draft if the user did not edit it further
+            // while the save was in flight.
+            if (ui.gpuInfDraft !== null && ui.gpuInfDraft.trim() === ui.gpuSavedInf) ui.gpuInfDraft = null;
+          }
+          if (ui.gpuSavePending === 0) ui.gpuSavedInf = null;
+        } else if (ui.gpuSavePending === 0) {
+          ui.gpuBusy = false;
+        }
+        // Only overwrite live state when no newer save is still in flight, or
+        // when this reply is itself the save answer.
+        const applied = answer || ui.gpuSavePending === 0;
+        if (applied) ui.gpu = e;
+        if (ui.gpuRefreshing && !answer) {
+          ui.gpuRefreshing = false;
+          if (applied && !e.error) {
+            ui.gpuCheckedAt = Date.now();
+            clearTimeout(ui.gpuCheckedTimer);
+            ui.gpuCheckedTimer = setTimeout(() => { ui.gpuCheckedAt = 0; ui.gpuCheckedTimer = null; document.querySelector("[data-gpuchecked]")?.remove(); }, 60_000);
+          }
+        }
+        if (ui.view === "settings") {
+          const activeInf = document.activeElement?.id === "gpu-inf";
+          const selStart = activeInf ? document.activeElement.selectionStart : null;
+          const selEnd = activeInf ? document.activeElement.selectionEnd : null;
+          render();
+          if (activeInf && $("gpu-inf")) {
+            $("gpu-inf").focus();
+            if (selStart != null && selEnd != null) $("gpu-inf").setSelectionRange(selStart, selEnd);
+          }
+        }
+        break;
+      }
+      case "gputest": ui.gpuTesting = false; ui.gpuTest = e; if (ui.view === "settings") render(); break;
+      case "gpudetect": ui.gpuDetecting = false; ui.gpuDetect = e; if (ui.view === "settings") render(); break;
       case "proxy": {
         const keepPool = ui.pxPoolDirty && !ui.pxSaving && e.pool;
         const prevPool = keepPool ? ui.pxDraft?.pool : undefined;
@@ -11073,7 +11370,45 @@ $("content").addEventListener("click", (ev) => {
   else if ((el = t("[data-g]"))) projectAsk(el.dataset.project, el.dataset.g);
   else if ((el = t("[data-group]"))) toggleGroup(el);
   else if (composeClick(t)) {}
-  else if ((el = t("[data-stab]"))) { prefs.tab = el.dataset.stab; if (prefs.tab === "about") { send("about"); send("nativebuild"); } if (prefs.tab === "storage") { send("storage"); send("diskusage"); } if (prefs.tab === "network") { send("proxy"); send("dockersock"); send("vmnet"); } if (prefs.tab === "builds") { send("buildwith"); send("buildersettings"); send("nativebuild"); send("diskusage"); } if (prefs.tab === "appearance") send("shellpath"); if (prefs.tab === "registries") { send("logins"); send("registryconfig"); } if (prefs.tab === "diagnostics") diagOpen(); render(); }
+  else if ((el = t("[data-stab]"))) { prefs.tab = el.dataset.stab; if (prefs.tab === "about") { send("about"); send("nativebuild"); } if (prefs.tab === "gpu") { clearGpuChecked(); send("gpu"); } if (prefs.tab === "storage") { send("storage"); send("diskusage"); } if (prefs.tab === "network") { send("proxy"); send("dockersock"); send("vmnet"); } if (prefs.tab === "builds") { send("buildwith"); send("buildersettings"); send("nativebuild"); send("diskusage"); } if (prefs.tab === "appearance") send("shellpath"); if (prefs.tab === "registries") { send("logins"); send("registryconfig"); } if (prefs.tab === "diagnostics") diagOpen(); render(); }
+  else if (t("[data-rowgpu]")) {
+    ev.stopPropagation();
+    if (ui.view === "containers" || (ui.view === "compose" && !cmp.open)) {
+      ui.gpuOnly[ui.view] = !ui.gpuOnly[ui.view]; ui.pick.keys.clear(); render();
+    }
+  }
+  else if (t("[data-gpurefresh]")) {
+    if (!ui.gpuRefreshing) { ui.gpuRefreshing = true; clearGpuChecked(); send("gpu"); render(); }
+  }
+  else if ((el = t("[data-gpuon]"))) {
+    const enabled = el.dataset.gpuon === "1";
+    if (ui.gpu && !ui.gpu.error && !ui.gpuBusy && !!ui.gpu.enabled !== enabled) {
+      ui.gpuSavePending++; ui.gpuSavedInf = null; ui.gpuBusy = true; ui.gpuTest = null; clearGpuChecked(); send("setgpu", { value: { enabled } }); render();
+    }
+  }
+  else if (t("[data-gputest]")) {
+    if (!ui.gpuTesting && ui.gpu?.enabled) { ui.gpuTesting = true; ui.gpuTest = null; send("gputest"); render(); }
+  }
+  else if (t("[data-gpudetect]")) {
+    if (!ui.gpuDetecting) { ui.gpuDetecting = true; ui.gpuDetect = null; ui.gpuPicked = ""; send("gpudetect"); render(); }
+  }
+  else if (t("[data-gpuinfsave]")) {
+    const v = (ui.gpuInfDraft ?? $("gpu-inf")?.value ?? "").trim();
+    if (!ui.gpuBusy) { ui.gpuSavePending++; ui.gpuSavedInf = v; ui.gpuBusy = true; clearGpuChecked(); send("setgpu", { value: { inference_url: v } }); render(); }
+  }
+  else if (t("[data-gpuinfclear]")) {
+    if (!ui.gpuBusy) { ui.gpuSavePending++; ui.gpuSavedInf = ""; ui.gpuBusy = true; ui.gpuInfDraft = ""; clearGpuChecked(); send("setgpu", { value: { inference_url: "" } }); render(); }
+  }
+  else if ((el = t("[data-gpuinfpick]"))) {
+    const u = el.dataset.gpuinfpick || "";
+    if (ui.gpu?.backend === "apple-metal") {
+      if (!ui.gpuBusy && !ui.gpu?.inference?.env && u) { ui.gpuInfDraft = u; ui.gpuSavePending++; ui.gpuSavedInf = u.trim(); ui.gpuBusy = true; clearGpuChecked(); send("setgpu", { value: { inference_url: u } }); render(); }
+    } else if (u) {
+      const ctr = gpuInfUrl(u, false);
+      ui.gpuPicked = ctr;
+      send("copy", { name: ctr }); copiedBtn(el); render();
+    }
+  }
   else if (t("[data-stpick]")) { ui.stErr = ""; send("storagepick"); }
   else if (t("[data-streclaimdismiss]")) { setStReclaimDismissed(ui.storage?.reclaimable || 0); render(); }
   else if (t("[data-streclaim]")) {
@@ -13861,7 +14196,10 @@ function kept(v) {
   const L = LISTS[v], held = new Set(ui.batches.filter((b) => b.view === v).flatMap((b) => [...b.keys]));
   return L.all().filter((x) => !held.has(L.key(x)));
 }
-function listed(v) { const L = LISTS[v], tab = tabOf(v); return kept(v).filter((x) => L.hit(x) && (tab === "all" || L.state(x) === tab)); }
+function listed(v) {
+  const L = LISTS[v], tab = tabOf(v), gpuOnly = (v === "containers" || v === "compose") && !!ui.gpuOnly?.[v];
+  return kept(v).filter((x) => L.hit(x) && (!gpuOnly || hasGpu(x)) && (tab === "all" || L.state(x) === tab));
+}
 /* The rows Select all takes and the bulk buttons act on: on screen, and pickable. */
 const pickables = (v) => { const L = LISTS[v]; return L.bulk ? listed(v).filter((x) => (!L.can || L.can(x)) && (!L.shown || L.shown(x))) : []; };
 const picks = (v) => (ui.pick.view === v ? ui.pick.keys : new Set());
@@ -13907,15 +14245,25 @@ function renderHead() {
   if (ui.pick.view !== v) ui.pick = { view: v, keys: new Set(), last: "", cur: "" };
   if (!L) { tabs.hidden = true; tabs.textContent = ""; right.textContent = ""; ui.pick.keys.clear(); document.body.classList.remove("picking"); return; }
   const all = kept(v);
+  const canGpu = v === "containers" || v === "compose";
+  const anyGpu = canGpu && all.some(hasGpu);
+  if (canGpu && ui.gpuOnly[v] && !anyGpu) ui.gpuOnly[v] = false;
   // A tab with nothing left in it goes back to All.
-  if (L.tabs && tabOf(v) !== "all" && !all.some((x) => L.state(x) === tabOf(v))) ui.tab[v] = "all";
-  const hits = all.filter((x) => L.hit(x)), n = (k) => (k === "all" ? hits.length : hits.filter((x) => L.state(x) === k).length);
+  const tabScope = canGpu && ui.gpuOnly[v] ? all.filter(hasGpu) : all;
+  if (L.tabs && tabOf(v) !== "all" && !tabScope.some((x) => L.state(x) === tabOf(v))) ui.tab[v] = "all";
+  const hits = all.filter((x) => L.hit(x));
+  const tabBase = canGpu && ui.gpuOnly[v] ? hits.filter(hasGpu) : hits;
+  const n = (k) => (k === "all" ? tabBase.length : tabBase.filter((x) => L.state(x) === k).length);
   const tab = ([k, label, dot, bad]) => {
     const c = n(k), on = tabOf(v) === k;
     return c || on ? `<button class="ltab${bad && c ? " bad" : ""}" data-ltab="${k}" aria-pressed="${on}">${dot !== undefined ? `<i class="${dot}"></i>` : ""}${tr(label)}<span class="n">${c}</span></button>` : "";
   };
+  const gpuCount = canGpu ? (tabOf(v) === "all" ? hits : hits.filter((x) => L.state(x) === tabOf(v))).filter(hasGpu).length : 0;
+  const gpuPill = anyGpu
+    ? `<span class="vsep" aria-hidden="true"></span><button class="ltab gpu" data-ltabgpu aria-pressed="${!!ui.gpuOnly[v]}" title="${tr("Show only containers with a GPU")}">${svgOf("circuitry")}GPU<span class="n">${gpuCount}</span></button>`
+    : "";
   tabs.hidden = !all.length;
-  morph(tabs, all.length ? [["all", "All"], ...(L.tabs || [])].map(tab).join("") : "");
+  morph(tabs, all.length ? [["all", "All"], ...(L.tabs || [])].map(tab).join("") + gpuPill : "");
   // Picks that left the screen (filtered, folded, removed) are let go.
   const can = pickables(v), keys = ui.pick.keys, on = new Set(can.map(L.key));
   for (const k of keys) if (!on.has(k)) keys.delete(k);
@@ -13940,6 +14288,12 @@ function renderHead() {
   ppPlace();
 }
 $("ltabs").addEventListener("click", (ev) => {
+  if (ev.target.closest("[data-ltabgpu]")) {
+    if (ui.view === "containers" || ui.view === "compose") {
+      ui.gpuOnly[ui.view] = !ui.gpuOnly[ui.view]; ui.pick.keys.clear(); render();
+    }
+    return;
+  }
   const b = ev.target.closest("[data-ltab]");
   if (!b) return;
   ui.tab[ui.view] = b.dataset.ltab; ui.pick.keys.clear();

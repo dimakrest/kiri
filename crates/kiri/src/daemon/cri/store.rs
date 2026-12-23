@@ -226,6 +226,14 @@ pub struct CtrRec {
     /// Validated SELinux `label=...` security_opt entries from CRI `selinux_options` (H5).
     #[serde(default)]
     pub selinux_opts: Vec<String>,
+    /// Built-in Kiri virtual GPU CDI (`gpu.runkiri.com/*`) mapped to `HostConfig.DeviceRequests`,
+    /// resolved live by `engine::start` with full Phase 1 GPU isolation guarantees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_device_requests: Option<serde_json::Value>,
+    /// Whether this container requested any GPU CDI device (`gpu.runkiri.com/*`
+    /// or `*/gpu=*`) so `StartContainer` rechecks `gpu.json` `enabled`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub has_gpu_cdi: bool,
     /// Engine state persisted at create for restart adoption and layer
     /// retention (Piece 3r-1, design.md K13).
     #[serde(default, skip_serializing_if = "String::is_empty")]

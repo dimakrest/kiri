@@ -540,6 +540,9 @@ fn balloon_request_pfns(chain: &[Desc], mut read: impl FnMut(u64, &mut [u8]) -> 
             bytes.truncate(start);
             break;
         }
+        if bytes.len() == BALLOON_MAX_PFNS * 4 {
+            break;
+        }
     }
     bytes
         .as_chunks::<4>()
@@ -554,7 +557,7 @@ fn balloon_request_pfns(chain: &[Desc], mut read: impl FnMut(u64, &mut [u8]) -> 
 fn balloon_runs(mut pfns: Vec<u32>) -> Vec<(u64, usize)> {
     pfns.sort_unstable();
     pfns.dedup();
-    pfns.chunk_by(|a, b| a + 1 == *b)
+    pfns.chunk_by(|a, b| a.checked_add(1) == Some(*b))
         .map(|run| (u64::from(run[0]) << 12, run.len() * 4096))
         .collect()
 }

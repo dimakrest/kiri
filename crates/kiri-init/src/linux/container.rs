@@ -2928,6 +2928,9 @@ pub(super) enum Relabel {
 pub(super) struct Mount {
     /// A guest path, or None for a tmpfs.
     source: Option<CString>,
+    /// True only for Kiri's internal Apple Silicon GPU bridge bind mount
+    /// (`/run/kiri-gpu/gpu.sock` -> `/run/kiri/gpu.sock`).
+    gpu_bridge: bool,
     /// A build step's stage bind (`within=`): the path inside `source` (the
     /// stage's tree) to bind, resolved inside that tree by the child itself
     /// right before it mounts it, never followed from the agent's root.
@@ -2949,6 +2952,11 @@ pub(super) struct Mount {
     /// ID-mapped bind mount (`idmap`): attach mount to the container's user
     /// namespace via `open_tree` + `mount_setattr(MOUNT_ATTR_IDMAP)` + `move_mount`.
     idmap: bool,
+    /// Additional per-mount hardening flags (`nosuid`, `nodev`, `noexec`) from
+    /// CDI specs, enforced on the mount tree via `mount_setattr` / remount.
+    nosuid: bool,
+    nodev: bool,
+    noexec: bool,
     dir: bool,
     /// Fill an empty volume from the image's files at the target, as
     /// Docker does the first time a volume is used.
@@ -3213,10 +3221,14 @@ fn resolve_deepest_mount_path(raw: &Path) -> io::Result<PathBuf> {
 /// into `/mnt/mac`, and symlinks escaping `/mnt/mac/{Users,Volumes,private,opt,usr-local}`
 /// are refused before directory creation or `mount(2)`.
 pub(super) fn check_vm_mount_source(raw: &str) -> io::Result<()> {
-    check_vm_mount_source_for(raw, !super::transport::is_host_process(), Path::new("/"))
+    check_vm_mount_source_opts(raw, false)
 }
 
-fn check_vm_mount_source_for(raw: &str, in_vm: bool, vm_root: &Path) -> io::Result<()> {
+pub(super) fn check_vm_mount_source_opts(raw: &str, allow_gpu_bridge: bool) -> io::Result<()> {
+    check_vm_mount_source_for(raw, !super::transport::is_host_process(), Path::new("/"), allow_gpu_bridge)
+}
+
+fn check_vm_mount_source_for(raw: &str, in_vm: bool, vm_root: &Path, allow_gpu_bridge: bool) -> io::Result<()> {
     if !raw.starts_with('/') {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("mount source {raw:?} must be absolute")));
     }
@@ -3224,6 +3236,9 @@ fn check_vm_mount_source_for(raw: &str, in_vm: bool, vm_root: &Path) -> io::Resu
         return Ok(());
     }
     let deny = |why: &str| io::Error::new(io::ErrorKind::PermissionDenied, format!("mount source {raw}: {why}"));
+    if raw.split('/').any(|c| c == "..") {
+        return Err(deny("mount source cannot contain '..'"));
+    }
     let base = if vm_root == Path::new("/") {
         PathBuf::from("/")
     } else {
@@ -3239,6 +3254,30 @@ fn check_vm_mount_source_for(raw: &str, in_vm: bool, vm_root: &Path) -> io::Resu
     let mnt_mac = base.join("mnt/mac");
     if resolved == base || resolved == mnt || resolved == mnt_mac {
         return Err(deny("mounting the VM root or Mac share mountpoint is not permitted"));
+    }
+    let gpu_dir = base.join("run/kiri-gpu");
+    let gpu_sock = gpu_dir.join("gpu.sock");
+    if allow_gpu_bridge {
+        if raw != kiri_proto::GPU_BRIDGE_GUEST_SOCK || resolved != gpu_sock {
+            return Err(deny("gpu_bridge mount must target only the VM GPU bridge socket"));
+        }
+        if let Ok(md) = fs::symlink_metadata(&disk_raw)
+            && md.file_type().is_symlink()
+        {
+            return Err(deny("GPU bridge mount source must not be a symlink"));
+        }
+        return Ok(());
+    }
+    let run_dir = base.join("run");
+    let var_dir = base.join("var");
+    let var_run = base.join("var/run");
+    if resolved == run_dir
+        || resolved == var_dir
+        || resolved == var_run
+        || resolved == gpu_dir
+        || resolved.starts_with(&gpu_dir)
+    {
+        return Err(deny("mounting VM runtime or GPU bridge paths is not permitted"));
     }
     let from_mac = raw.starts_with("/mnt/mac/") && !raw.split('/').any(|c| c == "..");
     if !from_mac && (resolved == mnt_mac || resolved.starts_with(&mnt_mac)) {
@@ -3404,6 +3443,10 @@ fn parse_mount_lines_opts<'a>(
             let ro_recursive_strict = ro && flags.contains(&"rro");
             let ro_nonrecursive = ro && !ro_recursive_strict && flags.contains(&"nro");
             let idmap = flags.contains(&"idmap");
+            let nosuid = flags.contains(&"nosuid");
+            let nodev = flags.contains(&"nodev");
+            let noexec = flags.contains(&"noexec");
+            let gpu_bridge = flags.contains(&"gpu_bridge");
             let mut relabel = None;
             for w in &flags {
                 match *w {
@@ -3441,7 +3484,7 @@ fn parse_mount_lines_opts<'a>(
                 let opts = if opts.is_empty() { "mode=1777".to_owned() } else { opts.join(",") };
                 let tmpfs_flags = tmpfs_flags(&flags);
                 let ro = tmpfs_flags & libc::MS_RDONLY != 0;
-                out.push(Mount { source: None, within: None, subpath: None, target, ro, ro_nonrecursive: false, ro_recursive_strict: false, idmap: false, dir: true, copy_up: false, relabel: None, tmpfs_opts: Some(CString::new(opts)?), tmpfs_flags, loop_mount: None, image: None, propagation: None });
+                out.push(Mount { source: None, gpu_bridge: false, within: None, subpath: None, target, ro, ro_nonrecursive: false, ro_recursive_strict: false, idmap: false, nosuid: false, nodev: false, noexec: false, dir: true, copy_up: false, relabel: None, tmpfs_opts: Some(CString::new(opts)?), tmpfs_flags, loop_mount: None, image: None, propagation: None });
                 continue;
             }
             if flags.contains(&"image") {
@@ -3451,10 +3494,10 @@ fn parse_mount_lines_opts<'a>(
                 let Some((layer_root, etc_dir)) = images else { continue };
                 let sub = flags.iter().find_map(|f| f.strip_prefix("sub=")).unwrap_or(".");
                 let image = image_volume(src, sub, layer_root, &etc_dir.join(format!("iv{i}")))?;
-                out.push(Mount { source: None, within: None, subpath: None, target, ro: true, ro_nonrecursive: false, ro_recursive_strict: false, idmap: false, dir: true, copy_up: false, relabel: None, tmpfs_opts: None, tmpfs_flags: 0, loop_mount: None, image: Some(image), propagation: None });
+                out.push(Mount { source: None, gpu_bridge: false, within: None, subpath: None, target, ro: true, ro_nonrecursive: false, ro_recursive_strict: false, idmap: false, nosuid: false, nodev: false, noexec: false, dir: true, copy_up: false, relabel: None, tmpfs_opts: None, tmpfs_flags: 0, loop_mount: None, image: Some(image), propagation: None });
                 continue;
             }
-            check_vm_mount_source(src)?;
+            check_vm_mount_source_opts(src, gpu_bridge)?;
             // A missing source becomes a directory, as Docker does; one that is
             // there already (a file such as /etc/hostname, too) is used as it is.
             // Never create a directory at /etc/localtime or /etc/timezone (#938).
@@ -3494,9 +3537,54 @@ fn parse_mount_lines_opts<'a>(
                     return Err(e);
                 }
             };
+            // Canonicalize and re-validate VM bind sources up front; the setup
+            // child pins an `O_PATH | O_CLOEXEC | O_NOFOLLOW` descriptor right
+            // before `mount(2)` (after `close_range` closes parent fds).
+            let pinned_src = if !super::transport::is_host_process() && within.is_none() && subpath.is_none() && !has_driver_fields {
+                let real = match fs::canonicalize(src) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        if let Some(path) = &loop_mount {
+                            super::volmount::release_loop(path);
+                        }
+                        if gpu_bridge && e.kind() == io::ErrorKind::NotFound {
+                            return Err(io::Error::new(
+                                e.kind(),
+                                format!("Apple Silicon GPU bridge listener is unavailable in the VM ({src} not found)"),
+                            ));
+                        }
+                        return Err(io::Error::new(e.kind(), format!("mount source {src}: {e}")));
+                    }
+                };
+                let Some(s) = real.to_str() else {
+                    if let Some(path) = &loop_mount {
+                        super::volmount::release_loop(path);
+                    }
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("mount source {src}: non-UTF-8 canonical path")));
+                };
+                if let Err(e) = check_vm_mount_source_opts(s, gpu_bridge) {
+                    if let Some(path) = &loop_mount {
+                        super::volmount::release_loop(path);
+                    }
+                    return Err(e);
+                }
+                Some(s.to_owned())
+            } else {
+                None
+            };
+            let mount_src_str = pinned_src.as_deref().unwrap_or(src);
             let dir = match match &within {
-                Some(w) => super::stepmounts::resolve_within(Path::new(src), w).and_then(|p| super::stepmounts::is_dir(&p)),
-                None => fs::metadata(src).map(|m| m.is_dir()).map_err(|e| io::Error::new(e.kind(), format!("mount source {src}: {e}"))),
+                Some(w) => super::stepmounts::resolve_within(Path::new(mount_src_str), w).and_then(|p| super::stepmounts::is_dir(&p)),
+                None => fs::metadata(mount_src_str).map(|m| m.is_dir()).map_err(|e| {
+                    if gpu_bridge && e.kind() == io::ErrorKind::NotFound {
+                        io::Error::new(
+                            e.kind(),
+                            format!("Apple Silicon GPU bridge listener is unavailable in the VM ({src} not found)"),
+                        )
+                    } else {
+                        io::Error::new(e.kind(), format!("mount source {src}: {e}"))
+                    }
+                }),
             } {
                 Ok(dir) => dir,
                 Err(e) => {
@@ -3506,7 +3594,7 @@ fn parse_mount_lines_opts<'a>(
                     return Err(e);
                 }
             };
-            let source = match sys::cstr(src) {
+            let source = match sys::cstr(mount_src_str) {
                 Ok(s) => s,
                 Err(e) => {
                     if let Some(path) = &loop_mount {
@@ -3518,6 +3606,7 @@ fn parse_mount_lines_opts<'a>(
             let copy_up = subpath.is_none() && flags.contains(&"copyup");
             out.push(Mount {
                 source: Some(source),
+                gpu_bridge,
                 within,
                 subpath,
                 target,
@@ -3525,6 +3614,9 @@ fn parse_mount_lines_opts<'a>(
                 ro_nonrecursive,
                 ro_recursive_strict,
                 idmap,
+                nosuid,
+                nodev,
+                noexec,
                 dir,
                 copy_up,
                 relabel,
@@ -3596,15 +3688,27 @@ mod mount_and_etc_security_tests {
             "/var/lib/kiri/volumes/v1/_data",
             "/opt/plain_vm_dir",
         ] {
-            check_vm_mount_source_for(ok, true, &vm).unwrap_or_else(|e| panic!("{ok} should pass: {e}"));
+            check_vm_mount_source_for(ok, true, &vm, false).unwrap_or_else(|e| panic!("{ok} should pass: {e}"));
         }
 
-        // Denied VM root, share mountpoint, indirect /mnt/mac, and escaping symlinks.
+        // Denied VM root, share mountpoint, indirect /mnt/mac, runtime/GPU bridge paths, and escaping symlinks.
+        fs::create_dir_all(vm.join("run/kiri-gpu")).unwrap();
+        fs::write(vm.join("run/kiri-gpu/gpu.sock"), "").unwrap();
+        fs::create_dir_all(vm.join("var")).unwrap();
+        symlink(vm.join("run"), vm.join("var/run")).unwrap();
+        symlink(vm.join("run/kiri-gpu/gpu.sock"), vm.join("opt/gpu_link")).unwrap();
         for bad in [
             "/",
             "/mnt",
             "/mnt/mac",
             "/mnt//mac",
+            "/run",
+            "/var",
+            "/var/run",
+            "/run/kiri-gpu",
+            "/run/kiri-gpu/gpu.sock",
+            "/var/run/kiri-gpu/gpu.sock",
+            "/opt/gpu_link",
             "/mnt/mac/Users/..",
             "/mnt/mac/Users/alice/proj/../../../../",
             "/mnt/mac/unshared",
@@ -3627,13 +3731,17 @@ mod mount_and_etc_security_tests {
             "/mnt/mac/Users/alice/proj/to_vm",
             "/mnt/mac/Users/alice/proj/dangling_escape",
         ] {
-            let err = check_vm_mount_source_for(bad, true, &vm).unwrap_err();
+            let err = check_vm_mount_source_for(bad, true, &vm, false).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{bad}: {err}");
         }
+        // Explicitly authorized gpu_bridge mount allows only the exact GPU bridge socket.
+        check_vm_mount_source_for("/run/kiri-gpu/gpu.sock", true, &vm, true).unwrap();
+        assert!(check_vm_mount_source_for("/run/kiri-gpu", true, &vm, true).is_err());
+        assert!(check_vm_mount_source_for("/opt/gpu_link", true, &vm, true).is_err());
 
         // Relative paths are always InvalidInput; host processes (`in_vm = false`) allow `/mnt`.
-        assert_eq!(check_vm_mount_source_for("rel/path", false, &vm).unwrap_err().kind(), io::ErrorKind::InvalidInput);
-        assert!(check_vm_mount_source_for("/mnt", false, &vm).is_ok());
+        assert_eq!(check_vm_mount_source_for("rel/path", false, &vm, false).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert!(check_vm_mount_source_for("/mnt", false, &vm, false).is_ok());
 
         let _ = fs::remove_dir_all(&vm);
     }
@@ -3967,6 +4075,7 @@ fn mount_opts_flags(opts: &str) -> libc::c_ulong {
     let mut f = 0 as libc::c_ulong;
     for w in opts.split(',') {
         match w {
+            "ro" => f |= libc::MS_RDONLY,
             "nosuid" => f |= libc::MS_NOSUID,
             "nodev" => f |= libc::MS_NODEV,
             "noexec" => f |= libc::MS_NOEXEC,
@@ -3981,7 +4090,7 @@ fn mount_opts_flags(opts: &str) -> libc::c_ulong {
 }
 
 fn remount_single(target: &CStr, extra_flags: libc::c_ulong, mountinfo_opts: Option<&str>) -> io::Result<()> {
-    let mut flags = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | extra_flags;
+    let mut flags = libc::MS_BIND | libc::MS_REMOUNT | extra_flags;
     if let Some(opts) = mountinfo_opts {
         flags |= mount_opts_flags(opts);
     } else {
@@ -3989,7 +4098,7 @@ fn remount_single(target: &CStr, extra_flags: libc::c_ulong, mountinfo_opts: Opt
         let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
         // SAFETY: `target` is valid and `st` is writable.
         if unsafe { libc::statvfs(target.as_ptr(), &mut st) } == 0 {
-            flags |= (st.f_flag & (libc::ST_NOSUID | libc::ST_NODEV | libc::ST_NOEXEC)) as libc::c_ulong;
+            flags |= (st.f_flag & (libc::ST_RDONLY | libc::ST_NOSUID | libc::ST_NODEV | libc::ST_NOEXEC)) as libc::c_ulong;
         }
     }
     sys::mount(c"none", target, c"none", flags, None)
@@ -4171,11 +4280,38 @@ pub(super) fn apply_mount_labeled(
     {
         super::selinux::relabel_tree(src_path, lbl)?;
     }
-    // A stage path or volume subpath: looked up inside the stage/volume now,
-    // in this child's own mount namespace, and bound through `/proc/self/fd/N`.
+    // A stage path, volume subpath, or VM bind source: opened and validated in
+    // this child's own mount namespace (after parent fds are closed) and bound
+    // directly through `/proc/self/fd/N` so what was checked is what is mounted.
     let staged = match (resolved_subpath, &m.within) {
         (Some((fd, _)), _) => Some(fd),
         (None, Some(w)) => Some(super::stepmounts::resolve_within(src_path, w)?),
+        (None, None) if !super::transport::is_host_process() => {
+            // SAFETY: O_PATH|O_CLOEXEC|O_NOFOLLOW opens `src` without following symlinks.
+            let raw_fd = unsafe { libc::open(src.as_ptr(), libc::O_PATH | libc::O_CLOEXEC | libc::O_NOFOLLOW) };
+            if raw_fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: fresh descriptor owned immediately.
+            let fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
+            let proc_fd = format!("/proc/self/fd/{}", fd.as_raw_fd());
+            let real = fs::read_link(&proc_fd)?;
+            let Some(real_str) = real.to_str() else {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "mount source resolved to non-UTF-8 path"));
+            };
+            check_vm_mount_source_opts(real_str, m.gpu_bridge)?;
+            if m.gpu_bridge {
+                let mut st: libc::stat = unsafe { std::mem::zeroed() };
+                // SAFETY: fstat on an owned O_PATH descriptor.
+                if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 || (st.st_mode & libc::S_IFMT) != libc::S_IFSOCK {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "GPU bridge mount source must be a Unix socket",
+                    ));
+                }
+            }
+            Some(fd)
+        }
         (None, None) => None,
     };
     let staged_path = staged.as_ref().map(|fd| CString::new(format!("/proc/self/fd/{}", fd.as_raw_fd()))).transpose()?;
@@ -4185,22 +4321,22 @@ pub(super) fn apply_mount_labeled(
         None => src_path,
     };
     let cgroup_src = !privileged && is_cgroup_source(check_src);
+    let extra_attrs = (if m.nosuid { sys::MOUNT_ATTR_NOSUID } else { 0 })
+        | (if force_nodev || m.nodev { sys::MOUNT_ATTR_NODEV } else { 0 })
+        | (if m.noexec { sys::MOUNT_ATTR_NOEXEC } else { 0 });
+    let extra_flags = (if m.nosuid { libc::MS_NOSUID } else { 0 })
+        | (if force_nodev || m.nodev { libc::MS_NODEV } else { 0 })
+        | (if m.noexec { libc::MS_NOEXEC } else { 0 });
     let mount_hardening = if cgroup_src {
         Some((CGROUP_RO_ATTRS, CGROUP_RO_FLAGS, RoMode::Recursive))
     } else if m.ro && m.ro_recursive_strict {
-        let attrs = sys::MOUNT_ATTR_RDONLY | if force_nodev { sys::MOUNT_ATTR_NODEV } else { 0 };
-        let flags = libc::MS_RDONLY | if force_nodev { libc::MS_NODEV } else { 0 };
-        Some((attrs, flags, RoMode::RecursiveStrict))
+        Some((sys::MOUNT_ATTR_RDONLY | extra_attrs, libc::MS_RDONLY | extra_flags, RoMode::RecursiveStrict))
     } else if m.ro && m.ro_nonrecursive {
-        let attrs = sys::MOUNT_ATTR_RDONLY | if force_nodev { sys::MOUNT_ATTR_NODEV } else { 0 };
-        let flags = libc::MS_RDONLY | if force_nodev { libc::MS_NODEV } else { 0 };
-        Some((attrs, flags, RoMode::NonRecursive))
+        Some((sys::MOUNT_ATTR_RDONLY | extra_attrs, libc::MS_RDONLY | extra_flags, RoMode::NonRecursive))
     } else if m.ro {
-        let attrs = sys::MOUNT_ATTR_RDONLY | if force_nodev { sys::MOUNT_ATTR_NODEV } else { 0 };
-        let flags = libc::MS_RDONLY | if force_nodev { libc::MS_NODEV } else { 0 };
-        Some((attrs, flags, RoMode::Recursive))
-    } else if force_nodev {
-        Some((sys::MOUNT_ATTR_NODEV, libc::MS_NODEV, RoMode::Recursive))
+        Some((sys::MOUNT_ATTR_RDONLY | extra_attrs, libc::MS_RDONLY | extra_flags, RoMode::Recursive))
+    } else if extra_attrs != 0 {
+        Some((extra_attrs, extra_flags, RoMode::Recursive))
     } else {
         None
     };
@@ -4437,7 +4573,7 @@ fn read_only_by_descriptor_opts(
                 return Ok(());
             }
             let path = CString::new(format!("/proc/self/fd/{}", mount.as_raw_fd())).expect("no NUL");
-            remount_single(&path, remount_flags & !libc::MS_RDONLY, None)
+            remount_single(&path, remount_flags, None)
         }
     }
 }
@@ -4473,13 +4609,13 @@ fn read_only_by_path_opts(
     if (found.dev(), found.ino()) != (wanted.dev(), wanted.ino()) {
         return Err(moved());
     }
-    if takes_no_writes(&at.proc_path())? && !takes_no_writes(src)? {
+    if remount_flags & libc::MS_RDONLY != 0 && takes_no_writes(&at.proc_path())? && !takes_no_writes(src)? {
         return Err(moved());
     }
     match mode {
         RoMode::RecursiveStrict => sys::mount_setattr_recursive(&at.proc_path(), attr_set),
         RoMode::Recursive => remount_ro_recursive(&at.proc_path(), attr_set, remount_flags),
-        RoMode::NonRecursive => remount_single(&at.proc_path(), remount_flags & !libc::MS_RDONLY, None),
+        RoMode::NonRecursive => remount_single(&at.proc_path(), remount_flags, None),
     }
 }
 
@@ -8159,7 +8295,7 @@ mod tests {
 
     #[test]
     fn mounts_go_parents_first_whatever_order_they_came_in() {
-        let m = |t: &str| super::Mount { source: None, within: None, subpath: None, target: std::ffi::CString::new(t).unwrap(), ro: false, ro_nonrecursive: false, ro_recursive_strict: false, idmap: false, dir: true, copy_up: false, relabel: None, tmpfs_opts: None, tmpfs_flags: 0, loop_mount: None, image: None, propagation: None };
+        let m = |t: &str| super::Mount { source: None, gpu_bridge: false, within: None, subpath: None, target: std::ffi::CString::new(t).unwrap(), ro: false, ro_nonrecursive: false, ro_recursive_strict: false, idmap: false, nosuid: false, nodev: false, noexec: false, dir: true, copy_up: false, relabel: None, tmpfs_opts: None, tmpfs_flags: 0, loop_mount: None, image: None, propagation: None };
         let mut mounts = vec![m("app/node_modules"), m("app"), m("data"), m("app/cache/x"), m(".")];
         mounts.sort_by_key(|x| super::depth(&x.target));
         let order: Vec<_> = mounts.iter().map(|x| x.target.to_str().unwrap()).collect();
@@ -9180,11 +9316,15 @@ mod tests {
         with_mounts("apply-ro", |base, root, src| {
             let dir_mount = super::Mount {
                 source: Some(src.to_owned()),
+                gpu_bridge: false,
                 target: CString::new("app/dir").unwrap(),
                 ro: true,
                 ro_nonrecursive: false,
                 ro_recursive_strict: false,
                 idmap: false,
+                nosuid: false,
+                nodev: false,
+                noexec: false,
                 dir: true,
                 copy_up: false,
                 tmpfs_opts: None,
@@ -9202,11 +9342,15 @@ mod tests {
 
             let file_mount = super::Mount {
                 source: Some(super::sys::cstr(base.join("src/file")).unwrap()),
+                gpu_bridge: false,
                 target: CString::new("app/file").unwrap(),
                 ro: true,
                 ro_nonrecursive: false,
                 ro_recursive_strict: false,
                 idmap: false,
+                nosuid: false,
+                nodev: false,
+                noexec: false,
                 dir: false,
                 copy_up: false,
                 tmpfs_opts: None,

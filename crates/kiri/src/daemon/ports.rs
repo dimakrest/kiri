@@ -4919,6 +4919,277 @@ pub fn serve_ssh_agent(stream: kiri_vmm::VsockStream) {
     });
 }
 
+/// vsock port the guest dials for the macOS Apple Silicon per-container GPU
+/// socket channel (`--gpus`, #356).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const GPU_BRIDGE_PORT: u32 = kiri_proto::GPU_BRIDGE_PORT;
+
+/// Maximum concurrent GPU bridge streams relayed to the host socket so GPU
+/// traffic cannot starve SSH agent or port-forwarding relays.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const MAX_GPU_BRIDGE_CONNS: usize = 64;
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+static GPU_BRIDGE_ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+struct GpuBridgePermit;
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+impl GpuBridgePermit {
+    fn try_acquire() -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        let mut cur = GPU_BRIDGE_ACTIVE.load(Ordering::Acquire);
+        loop {
+            if cur >= MAX_GPU_BRIDGE_CONNS {
+                return None;
+            }
+            match GPU_BRIDGE_ACTIVE.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return Some(Self),
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+impl Drop for GpuBridgePermit {
+    fn drop(&mut self) {
+        GPU_BRIDGE_ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Returns whether `path` / `md` points to Kiri's own control sockets (Docker
+/// API, containerd API, CRI, or keeper sockets) by path name or `(dev, ino)`
+/// identity, which the GPU bridge must never dial.
+#[cfg(any(all(target_os = "macos", target_arch = "aarch64"), test))]
+fn is_kiri_control_socket(path: &std::path::Path, md: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    if let Some(s) = path.to_str()
+        && super::binds::engine_socket(s).is_some()
+    {
+        return true;
+    }
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if matches!(name, "docker.sock" | "containerd.sock" | "cri.sock" | "api.sock" | "ctl.sock") {
+        return true;
+    }
+    let id = (md.dev(), md.ino());
+    for own in [
+        super::socket_path().ok(),
+        super::home_socket_path().ok(),
+        super::containerd::socket_path().ok(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Ok(own_md) = std::fs::metadata(&own)
+            && (own_md.dev(), own_md.ino()) == id
+        {
+            return true;
+        }
+        let own_canon = std::fs::canonicalize(&own).unwrap_or(own);
+        if path == own_canon {
+            return true;
+        }
+    }
+    false
+}
+
+/// Validates a host GPU bridge Unix socket path:
+/// - Must be a real Unix socket (NOT a symlink) owned by the current effective UID.
+/// - Its immediate parent directory must be owned by `euid` with no group/world
+///   write bits (`mode & 0o022 == 0`).
+/// - Every ancestor directory up to `/` must be owned by `euid` or root (`0`)
+///   and either non-group/world-writable or a root-owned sticky directory.
+/// - Must not match any of Kiri's own control sockets by path or `(dev, ino)`.
+#[cfg(any(all(target_os = "macos", target_arch = "aarch64"), test))]
+pub(crate) fn validated_gpu_bridge_sock(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let lmd = std::fs::symlink_metadata(path).ok()?;
+    if lmd.file_type().is_symlink() || !lmd.file_type().is_socket() {
+        return None;
+    }
+    // SAFETY: geteuid only reads this process's effective UID.
+    let euid = unsafe { libc::geteuid() };
+    if lmd.uid() != euid {
+        return None;
+    }
+    let parent = path.parent()?;
+    let parent_canon = std::fs::canonicalize(parent).ok()?;
+    let parent_md = std::fs::metadata(&parent_canon).ok()?;
+    if !parent_md.is_dir() || parent_md.uid() != euid || parent_md.mode() & 0o022 != 0 {
+        return None;
+    }
+    // Verify the entire ancestor directory chain up to `/`.
+    let mut anc = parent_canon.parent();
+    while let Some(dir) = anc {
+        let md = std::fs::metadata(dir).ok()?;
+        if !md.is_dir() {
+            return None;
+        }
+        let owner_ok = md.uid() == euid || md.uid() == 0;
+        let perms_ok = md.mode() & 0o022 == 0 || (md.uid() == 0 && md.mode() & 0o1000 != 0);
+        if !owner_ok || !perms_ok {
+            return None;
+        }
+        anc = dir.parent();
+    }
+    let resolved = parent_canon.join(path.file_name()?);
+    let rmd = std::fs::symlink_metadata(&resolved).ok()?;
+    if rmd.file_type().is_symlink() || !rmd.file_type().is_socket() || rmd.uid() != euid {
+        return None;
+    }
+    if is_kiri_control_socket(&resolved, &rmd) {
+        return None;
+    }
+    Some(resolved)
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(crate) fn gpu_bridge_sock_path() -> Option<std::path::PathBuf> {
+    let raw = match std::env::var_os("KIRI_GPU_SOCK").filter(|v| !v.is_empty()) {
+        Some(p) => std::path::PathBuf::from(p),
+        None => super::state_dir().ok()?.join("run/gpu.sock"),
+    };
+    validated_gpu_bridge_sock(&raw)
+}
+
+#[cfg(any(all(target_os = "macos", target_arch = "aarch64"), test))]
+fn peer_matches_euid(sock: &std::os::unix::net::UnixStream) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let mut uid: libc::uid_t = 0;
+        let mut gid: libc::gid_t = 0;
+        // SAFETY: getpeereid writes peer euid/egid of an owned connected Unix socket.
+        if unsafe { libc::getpeereid(sock.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+            return false;
+        }
+        // SAFETY: geteuid only reads this process's effective UID.
+        uid == unsafe { libc::geteuid() }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        // SAFETY: SO_PEERCRED writes a ucred struct for an owned connected Unix socket.
+        if unsafe {
+            libc::getsockopt(
+                sock.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&mut cred as *mut libc::ucred).cast(),
+                &mut len,
+            )
+        } != 0
+        {
+            return false;
+        }
+        // SAFETY: geteuid only reads this process's effective UID.
+        cred.uid == unsafe { libc::geteuid() }
+    }
+}
+
+/// Probes whether `path` has a live GPU bridge server accepting connections
+/// owned by the current effective UID, using a bounded non-blocking connect
+/// so a stale leftover socket file never tricks `--gpus` into succeeding.
+#[cfg(any(all(target_os = "macos", target_arch = "aarch64"), test))]
+pub(crate) fn probe_gpu_bridge_sock(path: &std::path::Path) -> bool {
+    let Some(valid) = validated_gpu_bridge_sock(path) else {
+        return false;
+    };
+    let Ok(bytes) = std::ffi::CString::new(valid.as_os_str().as_encoded_bytes()) else {
+        return false;
+    };
+    // SAFETY: plain non-blocking AF_UNIX socket creation and bounded connect probe.
+    unsafe {
+        let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0);
+        if fd < 0 {
+            return false;
+        }
+        let owned = OwnedFd::from_raw_fd(fd);
+        if set_nonblocking_cloexec(owned.as_raw_fd()).is_err() {
+            return false;
+        }
+        let mut addr: libc::sockaddr_un = std::mem::zeroed();
+        addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+        let slice = bytes.as_bytes_with_nul();
+        if slice.len() > addr.sun_path.len() {
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(slice.as_ptr(), addr.sun_path.as_mut_ptr().cast(), slice.len());
+        let rc = libc::connect(
+            owned.as_raw_fd(),
+            (&addr as *const libc::sockaddr_un).cast(),
+            std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t,
+        );
+        if rc != 0 {
+            let err = io::Error::last_os_error().raw_os_error();
+            if !matches!(err, Some(libc::EINPROGRESS | libc::EAGAIN)) {
+                return false;
+            }
+            let mut pfd = libc::pollfd { fd: owned.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+            if libc::poll(&mut pfd, 1, 100) <= 0 || pfd.revents & libc::POLLOUT == 0 {
+                return false;
+            }
+            let mut so_err: libc::c_int = 0;
+            let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+            if libc::getsockopt(
+                owned.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_ERROR,
+                (&mut so_err as *mut libc::c_int).cast(),
+                &mut len,
+            ) != 0
+                || so_err != 0
+            {
+                return false;
+            }
+        }
+        let stream = std::os::unix::net::UnixStream::from(owned);
+        peer_matches_euid(&stream)
+    }
+}
+
+/// Whether the host Apple Silicon GPU bridge is both path-validated and
+/// actively accepting connections from the current effective UID.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(crate) fn gpu_bridge_available() -> bool {
+    let raw = match std::env::var_os("KIRI_GPU_SOCK").filter(|v| !v.is_empty()) {
+        Some(p) => std::path::PathBuf::from(p),
+        None => match super::state_dir() {
+            Ok(d) => d.join("run/gpu.sock"),
+            Err(_) => return false,
+        },
+    };
+    probe_gpu_bridge_sock(&raw)
+}
+
+/// One container connection to `/run/kiri/gpu.sock`, relayed over vsock to
+/// `~/.kiri/run/gpu.sock` (or `KIRI_GPU_SOCK`) on Apple Silicon (#356).
+/// Uses a dedicated connection cap separate from TCP port forwarding and
+/// authenticates the connected peer UID via `getpeereid` before relaying.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub fn serve_gpu_bridge(stream: kiri_vmm::VsockStream) {
+    let Some(permit) = GpuBridgePermit::try_acquire() else {
+        shutdown_fd(stream.fd.as_raw_fd(), libc::SHUT_RDWR);
+        drop(stream);
+        return;
+    };
+    spawn_relay("kiri-gpu-bridge", move || {
+        let _permit = permit;
+        let guest_fd = stream.fd.as_raw_fd();
+        if let Some(sock_path) = gpu_bridge_sock_path()
+            && let Ok(host) = std::os::unix::net::UnixStream::connect(sock_path)
+            && peer_matches_euid(&host)
+        {
+            let _ = relay_guest_target(guest_fd, host.as_raw_fd());
+        }
+        shutdown_fd(guest_fd, libc::SHUT_RDWR);
+        drop(stream);
+    });
+}
+
 /// vsock port the guest dials for the engine's API: containers that mount
 /// the docker socket (crates/kiri/src/daemon/binds.rs).
 pub const ENGINE_API_PORT: u32 = 1036;
@@ -8635,5 +8906,61 @@ tcp4       0      0  *.53                   *.*                    LISTEN      1
         }
         assert_eq!(parsed_count, count);
         assert!(in_buf.is_empty());
+    }
+
+    #[test]
+    fn gpu_bridge_sock_validation_blocks_control_sockets_and_world_writable_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixListener;
+
+        let dir = std::env::temp_dir().join(format!("kiri-gpu-sock-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // Valid owned socket in a private directory is accepted and live probe succeeds.
+        let good = dir.join("gpu.sock");
+        let good_listener = UnixListener::bind(&good).unwrap();
+        assert!(super::validated_gpu_bridge_sock(&good).is_some());
+        assert!(super::probe_gpu_bridge_sock(&good));
+
+        // Dropping the listener leaves a stale socket file; live probe rejects it.
+        drop(good_listener);
+        assert!(!super::probe_gpu_bridge_sock(&good));
+        let _good_rebound = UnixListener::bind({
+            let _ = std::fs::remove_file(&good);
+            &good
+        })
+        .unwrap();
+
+        // Regular file is rejected.
+        let plain = dir.join("plain.sock");
+        std::fs::write(&plain, b"nope").unwrap();
+        assert!(super::validated_gpu_bridge_sock(&plain).is_none());
+
+        // Symlink socket (even pointing to a valid socket) is rejected.
+        let sym_good = dir.join("sym-gpu.sock");
+        std::os::unix::fs::symlink(&good, &sym_good).unwrap();
+        assert!(super::validated_gpu_bridge_sock(&sym_good).is_none());
+
+        // Symlink targeting Kiri's docker.sock is rejected.
+        let docker = dir.join("docker.sock");
+        let _docker_listener = UnixListener::bind(&docker).unwrap();
+        assert!(super::validated_gpu_bridge_sock(&docker).is_none());
+        let evil = dir.join("evil-gpu.sock");
+        std::os::unix::fs::symlink(&docker, &evil).unwrap();
+        assert!(super::validated_gpu_bridge_sock(&evil).is_none());
+
+        // Socket inside a group-writable or world-writable directory is rejected.
+        for mode in [0o770, 0o777] {
+            let bad_dir = dir.join(format!("mode-{mode:o}"));
+            std::fs::create_dir_all(&bad_dir).unwrap();
+            std::fs::set_permissions(&bad_dir, std::fs::Permissions::from_mode(mode)).unwrap();
+            let bad_sock = bad_dir.join("gpu.sock");
+            let _bad_listener = UnixListener::bind(&bad_sock).unwrap();
+            assert!(super::validated_gpu_bridge_sock(&bad_sock).is_none(), "mode {mode:o} must be rejected");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

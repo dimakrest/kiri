@@ -84,10 +84,21 @@ impl Pipe {
     }
 }
 
+/// Maximum concurrent guest-to-host GPU bridge relays accepted by the VM agent
+/// so a `--gpus` container cannot exhaust PID 1 descriptors or starve other relays.
+pub const MAX_GPU_RELAYS: usize = 64;
+
+/// Deadline for a non-blocking host vsock connect on a GPU bridge relay.
+const HOST_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub struct Relay {
     host: OwnedFd,
     target: Option<OwnedFd>,
     connected: bool,
+    /// True while a non-blocking vsock `connect(2)` on `host` is still in flight.
+    host_connecting: bool,
+    /// True for GPU bridge relays (tracked against [`MAX_GPU_RELAYS`]).
+    gpu_bridge: bool,
     header: Vec<u8>,
     /// host → container, container → host.
     up: Pipe,
@@ -132,7 +143,7 @@ pub fn accept(listener: &OwnedFd) -> Option<Relay> {
     }
     // SAFETY: `fd` is a fresh descriptor that nothing else owns.
     let host = unsafe { OwnedFd::from_raw_fd(fd) };
-    Some(Relay { host, target: None, connected: false, header: Vec::with_capacity(6), up: Pipe::new(), down: Pipe::new(), dead: false, udp: false, framed: false, udp_peer: None })
+    Some(Relay { host, target: None, connected: false, host_connecting: false, gpu_bridge: false, header: Vec::with_capacity(6), up: Pipe::new(), down: Pipe::new(), dead: false, udp: false, framed: false, udp_peer: None })
 }
 
 fn read_into(fd: RawFd, buf: &mut Vec<u8>, max: usize) -> io::Result<usize> {
@@ -215,11 +226,19 @@ fn peer_closed(fd: RawFd) -> bool {
 pub const HALF_CLOSED_POLL_MS: libc::c_int = 250;
 
 impl Relay {
+    pub fn is_gpu_bridge(&self) -> bool {
+        self.gpu_bridge
+    }
+
+    pub fn is_host_connecting(&self) -> bool {
+        !self.dead && self.host_connecting
+    }
+
     /// True while exactly one direction of a TCP/vsock relay has reached EOF
     /// and flushed, so the other peer's delayed full close needs bounded
     /// re-checking without registering a zero-event pollfd (#1412).
     pub fn is_half_closed(&self) -> bool {
-        !self.dead && !self.udp && self.target.is_some() && (self.up.shut != self.down.shut)
+        !self.dead && !self.udp && !self.host_connecting && self.target.is_some() && (self.up.shut != self.down.shut)
     }
 
     /// How long this relay has carried no bytes in either direction.
@@ -233,6 +252,12 @@ impl Relay {
     /// that never sends its own FIN must not keep both descriptors forever:
     /// once the half-closed relay has been idle long enough, close it too.
     pub fn poll_peer_close(&mut self) {
+        if self.is_host_connecting() {
+            if self.idle() >= HOST_CONNECT_TIMEOUT {
+                self.dead = true;
+            }
+            return;
+        }
         if !self.is_half_closed() {
             return;
         }
@@ -249,6 +274,10 @@ impl Relay {
 
     /// (fd, events) pairs to poll for this relay.
     pub fn interest(&self, out: &mut Vec<libc::pollfd>) {
+        if self.host_connecting {
+            out.push(libc::pollfd { fd: self.host.as_raw_fd(), events: libc::POLLOUT, revents: 0 });
+            return;
+        }
         // Suppress host POLLIN while a non-blocking TCP connect is still in
         // flight: `try_step` returns early on `ENOTCONN` without draining
         // queued host bytes, so polling host POLLIN then would busy-spin (#1412).
@@ -321,6 +350,29 @@ impl Relay {
     }
 
     fn try_step(&mut self) -> io::Result<()> {
+        if self.host_connecting {
+            if self.idle() >= HOST_CONNECT_TIMEOUT {
+                self.dead = true;
+                return Ok(());
+            }
+            let mut pfd = libc::pollfd { fd: self.host.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+            // SAFETY: polling an owned descriptor.
+            if unsafe { libc::poll(&mut pfd, 1, 0) } <= 0 || pfd.revents & (libc::POLLOUT | libc::POLLERR | libc::POLLHUP) == 0 {
+                return Ok(());
+            }
+            let mut err: libc::c_int = 0;
+            let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+            // SAFETY: SO_ERROR reads a c_int on an owned socket.
+            if unsafe { libc::getsockopt(self.host.as_raw_fd(), libc::SOL_SOCKET, libc::SO_ERROR, (&mut err as *mut libc::c_int).cast(), &mut len) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if err != 0 {
+                return Err(io::Error::from_raw_os_error(err));
+            }
+            self.host_connecting = false;
+            self.up.last_io = Instant::now();
+            self.down.last_io = Instant::now();
+        }
         if self.target.is_none() {
             // The header: where to connect.
             let need = 6 - self.header.len();
@@ -701,6 +753,8 @@ pub fn accept_egress_with(
         host,
         target: Some(client),
         connected: true,
+        host_connecting: false,
+        gpu_bridge: false,
         header: Vec::new(),
         up: Pipe::new(),
         down: Pipe::new(),
@@ -759,6 +813,8 @@ pub fn accept_host_bound_with(
         host,
         target: Some(client),
         connected: true,
+        host_connecting: false,
+        gpu_bridge: false,
         header: Vec::new(),
         up: Pipe::new(),
         down: Pipe::new(),
@@ -824,12 +880,12 @@ impl Relay {
         if sys::set_nonblocking(host.as_raw_fd()).is_err() {
             return Relay::dead_one(client);
         }
-        Relay { host, target: Some(client), connected: true, header: Vec::new(), up: Pipe::new(), down: Pipe::new(), dead: false, udp: false, framed: false, udp_peer: None }
+        Relay { host, target: Some(client), connected: true, host_connecting: false, gpu_bridge: false, header: Vec::new(), up: Pipe::new(), down: Pipe::new(), dead: false, udp: false, framed: false, udp_peer: None }
     }
 
     /// A relay that only exists to close `fd` on the next sweep.
     pub fn dead_one(fd: OwnedFd) -> Relay {
-        Relay { host: fd, target: None, connected: false, header: Vec::new(), up: Pipe::new(), down: Pipe::new(), dead: true, udp: false, framed: false, udp_peer: None }
+        Relay { host: fd, target: None, connected: false, host_connecting: false, gpu_bridge: false, header: Vec::new(), up: Pipe::new(), down: Pipe::new(), dead: true, udp: false, framed: false, udp_peer: None }
     }
 }
 
@@ -859,6 +915,20 @@ pub fn listen_ssh_agent() -> io::Result<OwnedFd> {
 }
 
 fn listen_ssh_agent_at(sock_path: &str) -> io::Result<OwnedFd> {
+    listen_host_relay_sock(sock_path, 0o777)
+}
+
+/// GPU socket relay on macOS Apple Silicon (#356): lives in a root-only `0700`
+/// directory inside the VM and is bind-mounted ONLY into containers created
+/// with `--gpus`.
+pub const GPU_BRIDGE_SOCK: &str = kiri_proto::GPU_BRIDGE_GUEST_SOCK;
+pub const GPU_VSOCK_PORT: u32 = kiri_proto::GPU_BRIDGE_PORT;
+
+pub fn listen_gpu_bridge() -> io::Result<OwnedFd> {
+    listen_host_relay_sock(GPU_BRIDGE_SOCK, 0o666)
+}
+
+fn listen_host_relay_sock(sock_path: &str, mode: libc::mode_t) -> io::Result<OwnedFd> {
     use std::os::unix::fs::DirBuilderExt;
     let (dir, sock_name) = match sock_path.rsplit_once('/') {
         Some((d, name)) if !name.is_empty() => (if d.is_empty() { "/" } else { d }, name),
@@ -917,26 +987,62 @@ fn listen_ssh_agent_at(sock_path: &str) -> io::Result<OwnedFd> {
         let fd = sys::check(libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, 0) as _, "socket")?;
         let sock = OwnedFd::from_raw_fd(fd as RawFd);
         sys::check(libc::bind(sock.as_raw_fd(), (&a as *const libc::sockaddr_un).cast(), std::mem::size_of::<libc::sockaddr_un>() as u32) as _, "bind")?;
-        // Any user in a container may use it, as with Docker Desktop.
-        sys::check(libc::fchmodat(dfd.as_raw_fd(), sock_c.as_ptr(), 0o777, 0) as _, &format!("chmod {sock_path}"))?;
+        // Any user in a container that was given this bind mount may connect.
+        sys::check(libc::fchmodat(dfd.as_raw_fd(), sock_c.as_ptr(), mode, 0) as _, &format!("chmod {sock_path}"))?;
         sys::check(libc::listen(sock.as_raw_fd(), 64) as _, "listen")?;
         Ok(sock)
     }
 }
 
 pub fn accept_ssh_agent(listener: &OwnedFd) -> Option<Relay> {
+    accept_unix_vsock(listener, SSH_VSOCK_PORT, false)
+}
+
+pub fn accept_gpu_bridge(listener: &OwnedFd) -> Option<Relay> {
+    accept_unix_vsock(listener, GPU_VSOCK_PORT, true)
+}
+
+fn accept_unix_vsock(listener: &OwnedFd, vsock_port: u32, gpu_bridge: bool) -> Option<Relay> {
     // SAFETY: accept4 on a listening socket we own; the fd is owned immediately.
     let fd = unsafe { libc::accept4(listener.as_raw_fd(), std::ptr::null_mut(), std::ptr::null_mut(), libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC) };
     if fd < 0 {
+        let e = io::Error::last_os_error();
+        if !would_block(&e) {
+            note_fd_error(if gpu_bridge { "accept gpu bridge" } else { "accept ssh agent" }, &e);
+        }
         return None;
     }
     // SAFETY: fresh descriptor.
     let client = unsafe { OwnedFd::from_raw_fd(fd) };
-    let Ok(host) = dial_host(SSH_VSOCK_PORT) else { return Some(Relay::dead_one(client)) };
-    if sys::set_nonblocking(host.as_raw_fd()).is_err() {
-        return Some(Relay::dead_one(client));
-    }
-    Some(Relay { host, target: Some(client), connected: true, header: Vec::new(), up: Pipe::new(), down: Pipe::new(), dead: false, udp: false, framed: false, udp_peer: None })
+    let (host, host_connecting) = if gpu_bridge {
+        match super::transport::dial_nonblock(vsock_port) {
+            Ok(pair) => pair,
+            Err(e) => {
+                note_fd_error("gpu bridge dial", &e);
+                return Some(Relay::dead_one(client));
+            }
+        }
+    } else {
+        let Ok(host) = dial_host(vsock_port) else { return Some(Relay::dead_one(client)) };
+        if sys::set_nonblocking(host.as_raw_fd()).is_err() {
+            return Some(Relay::dead_one(client));
+        }
+        (host, false)
+    };
+    Some(Relay {
+        host,
+        target: Some(client),
+        connected: true,
+        host_connecting,
+        gpu_bridge,
+        header: Vec::new(),
+        up: Pipe::new(),
+        down: Pipe::new(),
+        dead: false,
+        udp: false,
+        framed: false,
+        udp_peer: None,
+    })
 }
 
 /// The engine's own API, for containers that mount the docker socket
@@ -986,7 +1092,7 @@ pub fn accept_engine(listener: &OwnedFd) -> Option<Relay> {
     if sys::set_nonblocking(host.as_raw_fd()).is_err() {
         return Some(Relay::dead_one(client));
     }
-    Some(Relay { host, target: Some(client), connected: true, header: Vec::new(), up: Pipe::new(), down: Pipe::new(), dead: false, udp: false, framed: false, udp_peer: None })
+    Some(Relay { host, target: Some(client), connected: true, host_connecting: false, gpu_bridge: false, header: Vec::new(), up: Pipe::new(), down: Pipe::new(), dead: false, udp: false, framed: false, udp_peer: None })
 }
 
 /// The agent's listener for datagrams to the host's address in the VM, on
@@ -1158,7 +1264,7 @@ impl HostUdp<'_> {
             let mut header = [127, 0, 0, 1, 0, 0];
             header[4..].copy_from_slice(&port.to_be_bytes());
             down.buf.extend_from_slice(&header);
-            let mut relay = Relay { host, target: Some(socket), connected: !connecting, header: Vec::new(), up: Pipe::new(), down, dead: false, udp: true, framed: false, udp_peer: Some(key) };
+            let mut relay = Relay { host, target: Some(socket), connected: !connecting, host_connecting: false, gpu_bridge: false, header: Vec::new(), up: Pipe::new(), down, dead: false, udp: true, framed: false, udp_peer: Some(key) };
             relay.feed_datagram(&self.buf[..n]);
             relays.push(relay);
         }
@@ -2080,6 +2186,8 @@ mod tests {
                 host: OwnedFd::from(host_fd),
                 target: Some(OwnedFd::from(target_fd)),
                 connected: true,
+                host_connecting: false,
+                gpu_bridge: false,
                 header: Vec::new(),
                 up: super::Pipe::new(),
                 down: super::Pipe::new(),
@@ -2128,6 +2236,8 @@ mod tests {
                 host: OwnedFd::from(host_fd),
                 target: Some(OwnedFd::from(target_fd)),
                 connected: true,
+                host_connecting: false,
+                gpu_bridge: false,
                 header: Vec::new(),
                 up: super::Pipe::new(),
                 down: super::Pipe::new(),
@@ -2166,6 +2276,8 @@ mod tests {
                 host: OwnedFd::from(host_fd),
                 target: Some(OwnedFd::from(target_fd)),
                 connected: true,
+                host_connecting: false,
+                gpu_bridge: false,
                 header: Vec::new(),
                 up: super::Pipe::new(),
                 down: super::Pipe::new(),
@@ -2199,6 +2311,8 @@ mod tests {
                 host: OwnedFd::from(host_fd),
                 target: Some(OwnedFd::from(target_fd)),
                 connected: true,
+                host_connecting: false,
+                gpu_bridge: false,
                 header: Vec::new(),
                 up: super::Pipe::new(),
                 down: super::Pipe::new(),
@@ -2222,6 +2336,8 @@ mod tests {
                 host: OwnedFd::from(host_fd2),
                 target: Some(OwnedFd::from(target_fd2)),
                 connected: true,
+                host_connecting: false,
+                gpu_bridge: false,
                 header: Vec::new(),
                 up: super::Pipe::new(),
                 down: super::Pipe::new(),
@@ -2250,6 +2366,8 @@ mod tests {
                 host: OwnedFd::from(host_fd),
                 target: Some(OwnedFd::from(target_fd)),
                 connected: false,
+                host_connecting: false,
+                gpu_bridge: false,
                 header: Vec::new(),
                 up: super::Pipe::new(),
                 down: super::Pipe::new(),
@@ -2705,6 +2823,8 @@ mod tests {
             host: OwnedFd::from(host_fd),
             target: Some(OwnedFd::from(target_fd)),
             connected: true,
+            host_connecting: false,
+            gpu_bridge: false,
             header: Vec::new(),
             up: super::Pipe::new(),
             down: super::Pipe::new(),

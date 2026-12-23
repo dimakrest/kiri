@@ -761,6 +761,20 @@ pub const BUILD_SSH_PORT: u32 = 1041;
 /// framed `u16 len | bytes`, as for a published UDP port's sessions.
 pub const HOST_UDP_PORT: u32 = 1042;
 
+/// vsock port of the host's Apple Silicon GPU socket relay (`--gpus` on macOS,
+/// #356). Each connection to [`GPU_BRIDGE_GUEST_SOCK`] inside the VM is
+/// relayed to `~/.kiri/run/gpu.sock` on the Mac.
+pub const GPU_BRIDGE_PORT: u32 = 1043;
+
+/// Path where the guest agent listens for GPU bridge connections (inside a
+/// root-only `0700` directory in the VM). Bind-mounted ONLY into containers
+/// created with `--gpus`, never visible to other containers.
+pub const GPU_BRIDGE_GUEST_SOCK: &str = "/run/kiri-gpu/gpu.sock";
+
+/// Path inside a `--gpus` container on macOS where [`GPU_BRIDGE_GUEST_SOCK`]
+/// is bind-mounted (and advertised via `KIRI_GPU_BRIDGE`).
+pub const GPU_BRIDGE_CONTAINER_SOCK: &str = "/run/kiri/gpu.sock";
+
 pub mod crilog;
 pub mod layertar;
 

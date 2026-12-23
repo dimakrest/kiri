@@ -27,7 +27,7 @@
 //!   are not the engine's, a Localhost profile is refused.
 
 mod apparmor;
-mod cdi;
+pub(crate) mod cdi;
 mod containers;
 mod image;
 mod logs;

@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
@@ -25,66 +26,87 @@ const MAX_SPEC_BYTES: u64 = 4 << 20;
 /// Maximum number of CDI devices injected into a single container.
 const MAX_CDI_DEVICES: usize = 256;
 
+fn null_as_default<'de, D, T>(de: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(de)?.unwrap_or_default())
+}
+
+fn string_or_int<'de, D>(de: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = serde_json::Value::deserialize(de)?;
+    match val {
+        serde_json::Value::Null => Ok(String::new()),
+        serde_json::Value::String(s) => Ok(s),
+        serde_json::Value::Number(n) => Ok(n.to_string()),
+        other => Err(serde::de::Error::custom(format!("expected string or integer, got {other}"))),
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SpecFile {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     cdi_version: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     kind: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     devices: Vec<SpecDevice>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     container_edits: ContainerEdits,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SpecDevice {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "string_or_int")]
     name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     container_edits: ContainerEdits,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ContainerEdits {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     env: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     device_nodes: Vec<SpecDeviceNode>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     mounts: Vec<SpecMount>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     hooks: Vec<serde_json::Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     additional_gids: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SpecDeviceNode {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     path: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     host_path: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     permissions: String,
-    #[serde(default, rename = "type")]
+    #[serde(default, rename = "type", deserialize_with = "null_as_default")]
     kind: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SpecMount {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     host_path: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     container_path: String,
-    #[serde(default, rename = "type")]
+    #[serde(default, rename = "type", deserialize_with = "null_as_default")]
     kind: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     options: Vec<String>,
 }
 
@@ -239,83 +261,313 @@ pub fn resolve(requested: &[String]) -> Result<ResolvedEdits, String> {
     resolve_in(requested, &spec_dirs())
 }
 
+/// Snapshot of validated CDI specs loaded from one or more spec directories.
+#[derive(Debug, Default)]
+pub struct Registry {
+    specs: BTreeMap<String, SpecFile>,
+    skipped_errors: Vec<String>,
+}
+
+impl Registry {
+    /// Loads all `.json`, `.yaml`, and `.yml` CDI spec files across `dirs` in
+    /// ascending precedence order; later specs override earlier ones for the
+    /// same `kind`, matching CNCF CDI registry semantics. Unrelated malformed
+    /// specs are recorded and skipped so one broken vendor file does not break
+    /// other kinds; world-writable spec directories are still refused.
+    pub fn load_in(dirs: &[PathBuf]) -> Result<Self, String> {
+        let mut specs: BTreeMap<String, SpecFile> = BTreeMap::new();
+        let mut skipped_errors: Vec<String> = Vec::new();
+        for dir in dirs {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                match fs::metadata(dir) {
+                    Ok(md) if md.is_dir() => {
+                        if md.mode() & 0o002 != 0 {
+                            return Err(format!("CDI spec directory {} is world-writable", dir.display()));
+                        }
+                    }
+                    _ => continue,
+                }
+            }
+            let Ok(rd) = fs::read_dir(dir) else { continue };
+            let mut files: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| {
+                            e.eq_ignore_ascii_case("json")
+                                || e.eq_ignore_ascii_case("yaml")
+                                || e.eq_ignore_ascii_case("yml")
+                        })
+                })
+                .collect();
+            files.sort();
+            for path in files {
+                match read_spec_file(&path) {
+                    Ok(Some(spec)) => {
+                        specs.insert(spec.kind.clone(), spec);
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        skipped_errors.push(err);
+                    }
+                }
+            }
+        }
+        Ok(Self { specs, skipped_errors })
+    }
+
+    /// Lists available device names per `<vendor>/<class>` kind.
+    pub fn list_devices(&self) -> BTreeMap<String, Vec<String>> {
+        self.specs
+            .iter()
+            .map(|(kind, spec)| (kind.clone(), spec.devices.iter().map(|d| d.name.clone()).collect()))
+            .collect()
+    }
+
+    /// Returns the sorted device-node paths declared by `kind=name` (used to
+    /// deduplicate alias names such as `0` and `GPU-<uuid>` pointing to the
+    /// same physical device).
+    pub fn device_node_paths(&self, kind: &str, name: &str) -> Vec<String> {
+        let Some(spec) = self.specs.get(kind) else { return Vec::new() };
+        let Some(dev) = spec.devices.iter().find(|d| d.name == name) else { return Vec::new() };
+        let mut paths: Vec<String> = dev
+            .container_edits
+            .device_nodes
+            .iter()
+            .map(|d| if d.host_path.is_empty() { d.path.clone() } else { d.host_path.clone() })
+            .filter(|p| !p.is_empty())
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
+    /// Parse/trust errors from skipped spec files (surfaced as hints when a
+    /// requested kind is missing).
+    pub fn skipped_errors(&self) -> &[String] {
+        &self.skipped_errors
+    }
+
+    /// Resolves `requested` CDI qualified device names against this snapshot.
+    pub fn resolve(&self, requested: &[String]) -> Result<ResolvedEdits, String> {
+        if requested.is_empty() {
+            return Ok(ResolvedEdits::default());
+        }
+        if requested.len() > MAX_CDI_DEVICES {
+            return Err(format!("too many CDI devices requested ({} > {MAX_CDI_DEVICES})", requested.len()));
+        }
+        let mut parsed_req = Vec::with_capacity(requested.len());
+        for raw in requested {
+            parsed_req.push(parse_qualified_name(raw)?);
+        }
+
+        let mut out = ResolvedEdits::default();
+        let mut applied_spec_kinds = HashSet::new();
+        for (kind, dev_name) in parsed_req {
+            let spec = self.specs.get(kind).ok_or_else(|| {
+                if let Some(first) = self.skipped_errors.first() {
+                    format!("CDI device {kind}={dev_name}: no valid spec found for kind {kind:?} (skipped spec error: {first})")
+                } else {
+                    format!("CDI device {kind}={dev_name}: no spec found for kind {kind:?}")
+                }
+            })?;
+            let dev = spec
+                .devices
+                .iter()
+                .find(|d| d.name == dev_name)
+                .ok_or_else(|| format!("CDI device {kind}={dev_name}: device {dev_name:?} not found in spec"))?;
+            if applied_spec_kinds.insert(kind.to_owned()) {
+                apply_edits(&spec.container_edits, kind, &mut out)?;
+            }
+            apply_edits(&dev.container_edits, &format!("{kind}={dev_name}"), &mut out)?;
+        }
+        Ok(out)
+    }
+}
+
+/// Opens a CDI spec file with `O_NOFOLLOW`, checks `fstat` on the open
+/// descriptor (regular file, not world-writable, size cap), and parses JSON or
+/// alias-free YAML from that exact descriptor.
+fn read_spec_file(path: &Path) -> Result<Option<SpecFile>, String> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NONBLOCK prevents opening a stray FIFO in `/etc/cdi` from hanging
+        // GPU resolution before `fstat` rejects non-regular files.
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = opts.open(path).map_err(|e| format!("CDI spec {}: {e}", path.display()))?;
+    let md = file.metadata().map_err(|e| format!("CDI spec {}: {e}", path.display()))?;
+    if !md.is_file() {
+        return Ok(None);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if md.mode() & 0o002 != 0 {
+            return Err(format!("CDI spec {} is world-writable", path.display()));
+        }
+    }
+    if md.len() > MAX_SPEC_BYTES {
+        return Err(format!("CDI spec {} exceeds {} bytes", path.display(), MAX_SPEC_BYTES));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_SPEC_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("read CDI spec {}: {e}", path.display()))?;
+    if bytes.len() as u64 > MAX_SPEC_BYTES {
+        return Err(format!("CDI spec {} exceeds {} bytes", path.display(), MAX_SPEC_BYTES));
+    }
+    let is_yaml = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("yaml") || e.eq_ignore_ascii_case("yml"));
+    let spec: SpecFile = if is_yaml {
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|e| format!("CDI spec {} is not valid UTF-8: {e}", path.display()))?;
+        let val = parse_yaml_value(text)
+            .map_err(|e| format!("parse CDI YAML spec {}: {e}", path.display()))?;
+        serde_json::from_value(val)
+            .map_err(|e| format!("parse CDI YAML spec {}: {e}", path.display()))?
+    } else {
+        serde_json::from_slice(&bytes)
+            .map_err(|e| format!("parse CDI spec {}: {e}", path.display()))?
+    };
+    if !spec.cdi_version.starts_with("0.") {
+        return Err(format!("CDI spec {}: unsupported cdiVersion {:?}", path.display(), spec.cdi_version));
+    }
+    validate_kind(&spec.kind).map_err(|e| format!("CDI spec {}: {e}", path.display()))?;
+    Ok(Some(spec))
+}
+
+/// Parses a single-document YAML CDI spec into a `serde_json::Value` using
+/// `saphyr_parser`. Rejects YAML aliases (`*foo`) and deep nesting (> 32) to
+/// prevent billion-laughs / stack exhaustion DoS.
+fn parse_yaml_value(text: &str) -> Result<serde_json::Value, String> {
+    use saphyr_parser::{Event, Parser, ScalarStyle};
+    use serde_json::{Map, Number, Value};
+
+    const MAX_DEPTH: usize = 32;
+    enum Frame {
+        Seq(Vec<Value>),
+        Map { map: Map<String, Value>, pending_key: Option<String> },
+    }
+
+    let scalar_to_value = |s: &str, style: ScalarStyle| -> Value {
+        if style != ScalarStyle::Plain {
+            return Value::String(s.to_owned());
+        }
+        match s {
+            "" | "~" | "null" | "Null" | "NULL" => Value::Null,
+            "true" | "True" | "TRUE" => Value::Bool(true),
+            "false" | "False" | "FALSE" => Value::Bool(false),
+            _ => {
+                if let Ok(u) = s.parse::<u64>() {
+                    Value::Number(Number::from(u))
+                } else if let Ok(i) = s.parse::<i64>() {
+                    Value::Number(Number::from(i))
+                } else {
+                    Value::String(s.to_owned())
+                }
+            }
+        }
+    };
+
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut root: Option<Value> = None;
+    let mut docs = 0usize;
+
+    let push_val = |val: Value, stack: &mut Vec<Frame>, root: &mut Option<Value>| -> Result<(), String> {
+        match stack.last_mut() {
+            None => {
+                if root.is_some() {
+                    return Err("unexpected multiple YAML roots".to_owned());
+                }
+                *root = Some(val);
+            }
+            Some(Frame::Seq(items)) => items.push(val),
+            Some(Frame::Map { map, pending_key }) => {
+                if let Some(key) = pending_key.take() {
+                    map.insert(key, val);
+                } else {
+                    let key = match val {
+                        Value::String(s) => s,
+                        Value::Number(n) => n.to_string(),
+                        Value::Bool(b) => b.to_string(),
+                        _ => return Err("CDI YAML mapping keys must be scalar strings".to_owned()),
+                    };
+                    *pending_key = Some(key);
+                }
+            }
+        }
+        Ok(())
+    };
+
+    for item in Parser::new_from_str(text.trim_start_matches('\u{feff}')) {
+        let (event, _) = item.map_err(|e| format!("YAML syntax error: {e}"))?;
+        match event {
+            Event::StreamStart | Event::StreamEnd | Event::Nothing => {}
+            Event::DocumentStart(_) => {
+                docs += 1;
+                if docs > 1 {
+                    return Err("multi-document YAML CDI specs are not supported".to_owned());
+                }
+            }
+            Event::DocumentEnd => {}
+            Event::Alias(_) => {
+                return Err("YAML aliases are not allowed in CDI specs".to_owned());
+            }
+            Event::Scalar(s, style, _, _) => {
+                push_val(scalar_to_value(&s, style), &mut stack, &mut root)?;
+            }
+            Event::SequenceStart(_, _) => {
+                if stack.len() >= MAX_DEPTH {
+                    return Err("YAML nesting depth exceeds limit".to_owned());
+                }
+                stack.push(Frame::Seq(Vec::new()));
+            }
+            Event::SequenceEnd => {
+                let Some(Frame::Seq(items)) = stack.pop() else {
+                    return Err("unexpected YAML sequence end".to_owned());
+                };
+                push_val(Value::Array(items), &mut stack, &mut root)?;
+            }
+            Event::MappingStart(_, _) => {
+                if stack.len() >= MAX_DEPTH {
+                    return Err("YAML nesting depth exceeds limit".to_owned());
+                }
+                stack.push(Frame::Map { map: Map::new(), pending_key: None });
+            }
+            Event::MappingEnd => {
+                let Some(Frame::Map { map, pending_key }) = stack.pop() else {
+                    return Err("unexpected YAML mapping end".to_owned());
+                };
+                if pending_key.is_some() {
+                    return Err("dangling YAML mapping key".to_owned());
+                }
+                push_val(Value::Object(map), &mut stack, &mut root)?;
+            }
+        }
+    }
+    if !stack.is_empty() {
+        return Err("unclosed YAML container".to_owned());
+    }
+    root.ok_or_else(|| "empty YAML document".to_owned())
+}
+
 /// Resolves `requested` CDI qualified device names against `dirs` (in ascending
 /// precedence order).
 pub fn resolve_in(requested: &[String], dirs: &[PathBuf]) -> Result<ResolvedEdits, String> {
     if requested.is_empty() {
         return Ok(ResolvedEdits::default());
     }
-    if requested.len() > MAX_CDI_DEVICES {
-        return Err(format!("too many CDI devices requested ({} > {MAX_CDI_DEVICES})", requested.len()));
-    }
-    let mut parsed_req = Vec::with_capacity(requested.len());
-    for raw in requested {
-        parsed_req.push(parse_qualified_name(raw)?);
-    }
-
-    // Load all valid `.json` CDI spec files across `dirs`; later entries win for
-    // the same `kind`, matching the CNCF CDI registry semantics.
-    let mut registry: BTreeMap<String, SpecFile> = BTreeMap::new();
-    for dir in dirs {
-        let Ok(rd) = fs::read_dir(dir) else { continue };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if let Ok(md) = fs::metadata(dir)
-                && md.mode() & 0o002 != 0
-            {
-                return Err(format!("CDI spec directory {} is world-writable", dir.display()));
-            }
-        }
-        let mut files: Vec<PathBuf> = rd
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("json")))
-            .collect();
-        files.sort();
-        for path in files {
-            let md = fs::metadata(&path).map_err(|e| format!("CDI spec {}: {e}", path.display()))?;
-            if !md.is_file() {
-                continue;
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                if md.mode() & 0o002 != 0 {
-                    return Err(format!("CDI spec {} is world-writable", path.display()));
-                }
-            }
-            if md.len() > MAX_SPEC_BYTES {
-                return Err(format!("CDI spec {} exceeds {} bytes", path.display(), MAX_SPEC_BYTES));
-            }
-            let bytes = fs::read(&path).map_err(|e| format!("read CDI spec {}: {e}", path.display()))?;
-            let spec: SpecFile = serde_json::from_slice(&bytes)
-                .map_err(|e| format!("parse CDI spec {}: {e}", path.display()))?;
-            if !spec.cdi_version.starts_with("0.") {
-                return Err(format!("CDI spec {}: unsupported cdiVersion {:?}", path.display(), spec.cdi_version));
-            }
-            validate_kind(&spec.kind).map_err(|e| format!("CDI spec {}: {e}", path.display()))?;
-            registry.insert(spec.kind.clone(), spec);
-        }
-    }
-
-    let mut out = ResolvedEdits::default();
-    let mut applied_spec_kinds = HashSet::new();
-    for (kind, dev_name) in parsed_req {
-        let spec = registry
-            .get(kind)
-            .ok_or_else(|| format!("CDI device {kind}={dev_name}: no spec found for kind {kind:?}"))?;
-        let dev = spec
-            .devices
-            .iter()
-            .find(|d| d.name == dev_name)
-            .ok_or_else(|| format!("CDI device {kind}={dev_name}: device {dev_name:?} not found in spec"))?;
-        if applied_spec_kinds.insert(kind.to_owned()) {
-            apply_edits(&spec.container_edits, kind, &mut out)?;
-        }
-        apply_edits(&dev.container_edits, &format!("{kind}={dev_name}"), &mut out)?;
-    }
-    Ok(out)
+    Registry::load_in(dirs)?.resolve(requested)
 }
 
 fn apply_edits(edits: &ContainerEdits, label: &str, out: &mut ResolvedEdits) -> Result<(), String> {
@@ -522,6 +774,78 @@ mod tests {
         .unwrap();
         assert!(resolve_in(&["vendor.com/bad=0".into()], std::slice::from_ref(&base)).is_err());
         assert!(resolve_in(&["vendor.com/missing=0".into()], std::slice::from_ref(&base)).is_err());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parses_yaml_specs_skips_unrelated_broken_files_and_refuses_aliases_and_symlinks() {
+        let base = tempdir("yaml");
+        // Unrelated malformed spec must not break valid specs.
+        fs::write(base.join("broken.json"), "{not valid json").unwrap();
+        // YAML alias bomb must be rejected/skipped.
+        fs::write(
+            base.join("alias.yaml"),
+            "cdiVersion: \"0.6.0\"\nkind: alias.com/gpu\ndevices:\n  - name: &a \"0\"\n    containerEdits:\n      env: [*a]\n",
+        )
+        .unwrap();
+        // Valid nvidia-ctk style YAML spec with unquoted numeric device name
+        // (`name: 0`) and explicit null/empty optional fields (`hooks: null`).
+        fs::write(
+            base.join("nvidia.yaml"),
+            r#"
+cdiVersion: "0.6.0"
+kind: nvidia.com/gpu
+containerEdits:
+  env:
+    - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+  hooks: null
+  deviceNodes:
+    - path: /dev/nvidiactl
+      permissions: rwm
+  mounts:
+    - hostPath: /usr/lib/libcuda.so.1
+      containerPath: /usr/lib/libcuda.so.1
+      options:
+        - ro
+        - nosuid
+        - nodev
+        - rbind
+  additionalGids:
+    - 44
+devices:
+  - name: 0
+    containerEdits:
+      env:
+      deviceNodes:
+        - path: /dev/nvidia0
+"#,
+        )
+        .unwrap();
+
+        #[cfg(unix)]
+        {
+            let real = base.join("outside.txt");
+            fs::write(
+                &real,
+                r#"{"cdiVersion":"0.6.0","kind":"sym.com/gpu","devices":[{"name":"0","containerEdits":{}}]}"#,
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(&real, base.join("sym.json")).unwrap();
+            // A stray FIFO in the CDI spec directory must not block loading.
+            let fifo = std::ffi::CString::new(base.join("hang.json").to_str().unwrap()).unwrap();
+            // SAFETY: mkfifo on a NUL-terminated path inside our private tempdir.
+            assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "mkfifo must succeed");
+        }
+
+        let reg = Registry::load_in(std::slice::from_ref(&base)).unwrap();
+        let edits = reg.resolve(&["nvidia.com/gpu=0".into()]).unwrap();
+        assert_eq!(edits.devices.len(), 2);
+        assert_eq!(edits.mounts.len(), 1);
+        assert_eq!(edits.additional_gids, vec![44]);
+        assert!(reg.resolve(&["alias.com/gpu=0".into()]).is_err());
+        #[cfg(unix)]
+        assert!(reg.resolve(&["sym.com/gpu=0".into()]).is_err());
 
         let _ = fs::remove_dir_all(&base);
     }

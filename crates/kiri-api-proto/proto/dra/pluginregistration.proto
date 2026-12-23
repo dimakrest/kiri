@@ -1,0 +1,26 @@
+// Apache-2.0 - Kubernetes kubelet plugin registration v1 API
+// (k8s.io/kubelet/pkg/apis/pluginregistration/v1/api.proto)
+syntax = "proto3";
+
+package pluginregistration;
+
+message PluginInfo {
+  string type = 1;
+  string name = 2;
+  string endpoint = 3;
+  repeated string supported_versions = 4;
+}
+
+message InfoRequest {}
+
+message RegistrationStatus {
+  bool plugin_registered = 1;
+  string error = 2;
+}
+
+message RegistrationStatusResponse {}
+
+service Registration {
+  rpc GetInfo(InfoRequest) returns (PluginInfo) {}
+  rpc NotifyRegistrationStatus(RegistrationStatus) returns (RegistrationStatusResponse) {}
+}
