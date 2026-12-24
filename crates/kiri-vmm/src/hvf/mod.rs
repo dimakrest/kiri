@@ -43,6 +43,8 @@ use vcpu::{CpuStart, CpuWakeSlot, MmioRange, MmioTarget, StartRendezvous, StopCa
 use virtio::{AsyncVirtioMmio, VirtioBalloon, VirtioConsole, VirtioMmio};
 use vsock::{ListenerCallback, VirtioVsock, VsockHost, spawn_vsock_worker};
 
+use crate::qos::with_fast_cores;
+
 const VIRTIO_MMIO_BASE: u64 = 0x0a00_0000;
 const VIRTIO_MMIO_STRIDE: u64 = 0x200;
 const SPI_CONSOLE_OFFSET: u32 = 16;
@@ -316,6 +318,7 @@ impl HvfVm {
                         layout.gic,
                         Arc::clone(&mem),
                         dev,
+                        cfg.fast_cores,
                     )?)
                 }
                 None => None,
@@ -337,6 +340,7 @@ impl HvfVm {
                         layout.gic,
                         Arc::clone(&mem),
                         VirtioFs::new(share),
+                        cfg.fast_cores,
                     )?)
                 }
                 None => None,
@@ -357,7 +361,7 @@ impl HvfVm {
                         Arc::clone(&mem),
                         VirtioNet::new(mac, Arc::clone(&nh)),
                     )));
-                    let nt = spawn_net_worker(Arc::clone(&nh), nwake_r, VirtioLink(Arc::clone(&nm)))?;
+                    let nt = spawn_net_worker(Arc::clone(&nh), nwake_r, VirtioLink(Arc::clone(&nm)), cfg.fast_cores)?;
                     (Some(nh), Some(nm), Some(nt))
                 }
                 None => (None, None, None),
@@ -438,7 +442,7 @@ impl HvfVm {
             )));
             let vsock_dev = Arc::clone(&vsock_mmio);
             let serve = move |queue| vsock_dev.lock().unwrap_or_else(|e| e.into_inner()).serve_queue(queue);
-            let mut vsock_thread = match spawn_vsock_worker(Arc::clone(&vsock_host), wake_r, serve) {
+            let mut vsock_thread = match spawn_vsock_worker(Arc::clone(&vsock_host), wake_r, serve, cfg.fast_cores) {
                 Ok(h) => Some(h),
                 Err(e) => {
                     if let Some(nh) = &net_host {
@@ -493,7 +497,7 @@ impl HvfVm {
                 let s = Arc::clone(&shared);
                 match thread::Builder::new()
                     .name(format!("kiri-vcpu-{cpu_idx}"))
-                    .spawn(move || run_vcpu(cpu_idx, s))
+                    .spawn(with_fast_cores(cfg.fast_cores, move || run_vcpu(cpu_idx, s)))
                 {
                     Ok(h) => vcpu_threads.push(h),
                     Err(e) => {
@@ -889,6 +893,7 @@ mod tests {
             host_loopback: true,
             router_port: None,
             nested_virtualization: true,
+            fast_cores: true,
         };
         let e = HvfVm::start(cfg).err().expect("refused");
         assert_eq!(e.kind(), io::ErrorKind::Unsupported, "{e}");

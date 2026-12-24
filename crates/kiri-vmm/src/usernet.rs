@@ -22,6 +22,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::qos::with_fast_cores;
+
 const ETH_HLEN: usize = 14;
 const ETH_P_IPV4: u16 = 0x0800;
 const ETH_P_ARP: u16 = 0x0806;
@@ -1730,7 +1732,8 @@ impl SocketNat {
         let mac = parse_mac(mac)?;
         let (link, vm_end) = SocketLink::pair()?;
         let (host, wake_r) = NetHost::new(mac, host_loopback, router_port)?;
-        let worker = spawn_net_worker(Arc::clone(&host), wake_r, link)?;
+        // Only the hvf backend's threads ask for the performance cores.
+        let worker = spawn_net_worker(Arc::clone(&host), wake_r, link, false)?;
         Ok((SocketNat { host, worker: Some(worker) }, vm_end))
     }
 }
@@ -1959,8 +1962,13 @@ fn process_tcp_poll_event(
     (produced, dropped)
 }
 
-pub fn spawn_net_worker(host: Arc<NetHost>, wake_r: OwnedFd, mut link: impl GuestLink) -> io::Result<JoinHandle<()>> {
-    thread::Builder::new().name("kiri-net-io".into()).spawn(move || {
+pub fn spawn_net_worker(
+    host: Arc<NetHost>,
+    wake_r: OwnedFd,
+    mut link: impl GuestLink,
+    fast_cores: bool,
+) -> io::Result<JoinHandle<()>> {
+    thread::Builder::new().name("kiri-net-io".into()).spawn(with_fast_cores(fast_cores, move || {
         let mut pollfds: Vec<libc::pollfd> = Vec::new();
         let mut tags: Vec<PollTag> = Vec::new();
         let mut pkt_buf = vec![0u8; 65536];
@@ -2172,12 +2180,13 @@ pub fn spawn_net_worker(host: Arc<NetHost>, wake_r: OwnedFd, mut link: impl Gues
                 link.deliver(&host);
             }
         }
-    })
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::thread::JoinHandleExt;
 
     /// The guest asking who has `GW_IP`.
     fn arp_request_for_gateway(mac: [u8; 6]) -> Vec<u8> {
@@ -2226,7 +2235,32 @@ mod tests {
         assert_eq!(&reply[20..22], &2u16.to_be_bytes());
         assert_eq!(&reply[22..28], &GW_MAC);
         assert_eq!(&reply[28..32], &GW_IP);
+        // Apple's engine runs the VM at its own priority, and this thread stays as it was.
+        let worker = nat.worker.as_ref().unwrap().as_pthread_t();
+        assert_eq!(crate::qos::class_of(worker), crate::qos::ORDINARY);
         drop(nat);
+    }
+
+    #[test]
+    fn the_worker_asks_for_the_fast_cores() {
+        use crate::qos::{FAST, class_here};
+
+        struct ClassLink(std::sync::mpsc::Sender<u32>);
+        impl GuestLink for ClassLink {
+            fn deliver(&mut self, host: &NetHost) {
+                while host.pop_rx().is_some() {}
+                self.0.send(class_here()).unwrap();
+            }
+        }
+
+        let (host, wake_r) = NetHost::new([2; 6], true, None).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = spawn_net_worker(Arc::clone(&host), wake_r, ClassLink(tx), true).unwrap();
+        host.from_guest(&arp_request_for_gateway([2; 6]));
+        host.wake();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(FAST));
+        host.shutdown();
+        worker.join().unwrap();
     }
 
     #[test]

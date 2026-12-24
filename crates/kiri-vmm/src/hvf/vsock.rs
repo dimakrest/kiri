@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use super::mem::GuestMemory;
 use super::virtio::{VIRTIO_F_VERSION_1, VirtQueue, VirtioDevice};
+use crate::qos::with_fast_cores;
 
 pub const HOST_CID: u64 = 2;
 pub const GUEST_CID: u64 = 3;
@@ -970,8 +971,9 @@ pub fn spawn_vsock_worker(
     host: Arc<VsockHost>,
     wake_r: OwnedFd,
     mut serve_queue: impl FnMut(usize) + Send + 'static,
+    fast_cores: bool,
 ) -> io::Result<JoinHandle<()>> {
-    thread::Builder::new().name("kiri-vsock-io".into()).spawn(move || {
+    thread::Builder::new().name("kiri-vsock-io".into()).spawn(with_fast_cores(fast_cores, move || {
         let mut pollfds: Vec<libc::pollfd> = Vec::new();
         let mut keys: Vec<ConnKey> = Vec::new();
         let mut read_buf = vec![0u8; MAX_RW_CHUNK];
@@ -1091,7 +1093,7 @@ pub fn spawn_vsock_worker(
                 serve_queue(RX);
             }
         }
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -1124,7 +1126,7 @@ mod tests {
     /// The host's side with its I/O worker running, and the device the guest talks to.
     fn running_host() -> (Arc<VsockHost>, VirtioVsock, WorkerGuard) {
         let (host, wake_r) = VsockHost::new().unwrap();
-        let h = spawn_vsock_worker(Arc::clone(&host), wake_r, |_| {}).unwrap();
+        let h = spawn_vsock_worker(Arc::clone(&host), wake_r, |_| {}, false).unwrap();
         let guest = VirtioVsock::new(Arc::clone(&host));
         let guard = WorkerGuard { host: Arc::clone(&host), thread: Some(h) };
         (host, guest, guard)
@@ -1239,7 +1241,7 @@ mod tests {
                 }
             }
         };
-        let h = spawn_vsock_worker(Arc::clone(&host), wake_r, serve_queue).unwrap();
+        let h = spawn_vsock_worker(Arc::clone(&host), wake_r, serve_queue, false).unwrap();
         let _guard = WorkerGuard { host: Arc::clone(&host), thread: Some(h) };
         let mut conn = guest_connects(&host, &guest);
         let mut sent = device.lock().unwrap();
@@ -1270,6 +1272,22 @@ mod tests {
         while !host.inner.lock().unwrap().conns.is_empty() {
             assert!(Instant::now() < deadline, "still kept");
             thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn the_worker_runs_at_the_class_it_was_given() {
+        use crate::qos::{FAST, ORDINARY, class_here};
+
+        for (fast_cores, class) in [(true, FAST), (false, ORDINARY)] {
+            let (host, wake_r) = VsockHost::new().unwrap();
+            let (tx, rx) = mpsc::channel();
+            let serve_queue = move |_| tx.send(class_here()).unwrap();
+            let h = spawn_vsock_worker(Arc::clone(&host), wake_r, serve_queue, fast_cores).unwrap();
+            let _guard = WorkerGuard { host: Arc::clone(&host), thread: Some(h) };
+            // The worker then takes what the guest had sent.
+            host.set_guest_stopped();
+            assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(class), "fast_cores {fast_cores}");
         }
     }
 

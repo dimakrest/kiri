@@ -853,6 +853,10 @@ fn info(engine: &Engine) -> Value {
         if let Some(env_vmm) = super::engine::vmm_env() {
             v["KiriVmBackendEnv"] = json!(env_vmm);
         }
+        if let Some(env_fast_cores) = super::engine::fast_cores_env() {
+            v["KiriFastCoresEnv"] = json!(env_fast_cores);
+        }
+        v["KiriFastCores"] = json!(engine.is_awake() && engine.fast_cores());
         v["KiriNestedVirtualization"] = json!(engine.nested_virtualization());
         v["KiriNestedVirtualizationConfigured"] = json!(super::engine::nested_virtualization());
         v["KiriNestedVirtualizationSupported"] = json!(super::engine::nested_virtualization_supported());
@@ -11744,6 +11748,9 @@ mod network_option_tests {
         let info = super::info(&engine);
         assert_eq!(info["MemTotal"], json!(expected));
         assert!(info["MemTotal"].as_u64().unwrap() > 0);
+        // What the running VM has, which `kiri vm` compares with the setting.
+        #[cfg(target_os = "macos")]
+        assert_eq!(info["KiriFastCores"], json!(false));
         // Zero-valued guest stats fall back, while non-zero live guest memory wins.
         assert_eq!(super::info_mem_total(None, 8 << 30), 8 << 30);
         assert_eq!(super::info_mem_total(Some((0, 0)), 8 << 30), 8 << 30);

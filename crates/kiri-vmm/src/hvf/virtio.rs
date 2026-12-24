@@ -9,6 +9,7 @@ use std::thread::{self, JoinHandle};
 
 use super::ffi::GicApi;
 use super::mem::{GuestMemory, ipa_in_ram};
+use crate::qos::with_fast_cores;
 
 const VIRTIO_MMIO_MAGIC: u32 = 0x7472_6976; // "virt"
 const VIRTIO_MMIO_VERSION: u32 = 2;
@@ -439,6 +440,7 @@ pub struct AsyncVirtioMmio<D: VirtioDevice + 'static> {
 }
 
 impl<D: VirtioDevice + 'static> AsyncVirtioMmio<D> {
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn(
         name: &str,
         base: u64,
@@ -447,8 +449,9 @@ impl<D: VirtioDevice + 'static> AsyncVirtioMmio<D> {
         gic: &'static GicApi,
         mem: Arc<GuestMemory>,
         dev: D,
+        fast_cores: bool,
     ) -> io::Result<Self> {
-        Self::spawn_with_sink(name, base, size, Arc::new(GicIrqSink { gic, irq_intid }), mem, dev)
+        Self::spawn_with_sink(name, base, size, Arc::new(GicIrqSink { gic, irq_intid }), mem, dev, fast_cores)
     }
 
     pub fn spawn_with_sink(
@@ -458,6 +461,7 @@ impl<D: VirtioDevice + 'static> AsyncVirtioMmio<D> {
         sink: Arc<dyn IrqSink>,
         mem: Arc<GuestMemory>,
         dev: D,
+        fast_cores: bool,
     ) -> io::Result<Self> {
         let irq = Arc::new(IrqState::new(sink));
         let reset_gen = Arc::new(AtomicU64::new(0));
@@ -471,7 +475,7 @@ impl<D: VirtioDevice + 'static> AsyncVirtioMmio<D> {
         let w_mmio = Arc::clone(&mmio);
         let w_irq = Arc::clone(&irq);
         let w_reset_gen = Arc::clone(&reset_gen);
-        let handle = thread::Builder::new().name(name.into()).spawn(move || loop {
+        let handle = thread::Builder::new().name(name.into()).spawn(with_fast_cores(fast_cores, move || loop {
             let (mask, epoch) = {
                 let mut n = w_notify.inner.lock().unwrap_or_else(|e| e.into_inner());
                 while n.pending_mask == 0 && !n.stop {
@@ -502,7 +506,7 @@ impl<D: VirtioDevice + 'static> AsyncVirtioMmio<D> {
             if signaled {
                 w_irq.raise(IRQ_VRING);
             }
-        })?;
+        }))?;
 
         Ok(Self {
             irq,
@@ -1193,6 +1197,7 @@ mod tests {
             sink.clone() as Arc<dyn IrqSink>,
             Arc::clone(&mem),
             dev,
+            false,
         )
         .unwrap();
 
@@ -1318,6 +1323,41 @@ mod tests {
         async_dev.join();
         unblocker.join().unwrap();
         assert!(t_stop.elapsed() < Duration::from_millis(300), "teardown took {:?}", t_stop.elapsed());
+    }
+
+    /// The disk's and the shared folders' work runs on this thread.
+    #[test]
+    fn the_worker_runs_at_the_class_it_was_given() {
+        use crate::qos::{FAST, ORDINARY, class_here};
+
+        struct NoIrq;
+        impl IrqSink for NoIrq {
+            fn set_level(&self, _level: bool) {}
+        }
+        struct ClassDev(std::sync::mpsc::Sender<u32>);
+        impl VirtioDevice for ClassDev {
+            fn device_id(&self) -> u32 {
+                26
+            }
+            fn device_features(&self) -> u64 {
+                VIRTIO_F_VERSION_1
+            }
+            fn num_queues(&self) -> usize {
+                1
+            }
+            fn handle_queue(&mut self, _: usize, _: &mut VirtQueue, _: &GuestMemory) -> bool {
+                self.0.send(class_here()).unwrap();
+                false
+            }
+        }
+
+        for (fast_cores, class) in [(true, FAST), (false, ORDINARY)] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mem = Arc::new(GuestMemory::new_for_test(64 * 1024));
+            let dev = AsyncVirtioMmio::spawn_with_sink("test-class", 0, 0x200, Arc::new(NoIrq), mem, ClassDev(tx), fast_cores).unwrap();
+            dev.mmio_write(0x050, 4, 0);
+            assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(class), "fast_cores {fast_cores}");
+        }
     }
 
     #[test]

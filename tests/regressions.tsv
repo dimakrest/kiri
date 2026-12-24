@@ -1015,3 +1015,4 @@ crates/kiri/src/daemon/api.rs::volumes_from_rejects_poisoned_donor_mounts_at_cre
 crates/kiri-init/src/linux/transport.rs::vsock_accept_only_allows_host_cid	#1328	GHSA-gwx9-57fp-w9m9: guest vsock listeners accepted any peer CID instead of requiring VMADDR_CID_HOST
 crates/kiri/src/daemon/buildfetch.rs::host_loopback_off_refuses_host_names_and_loopback_addresses	#1564	native build ADD <url> and URL contexts ignored KIRI_HOST_LOOPBACK=off and could reach host loopback, link-local metadata, or host.docker.internal directly or via redirects
 crates/kiri/src/daemon/buildfetch.rs::host_loopback_off_blocks_http_and_socks5_proxy_bypass	#1564	KIRI_HOST_LOOPBACK=off in buildfetch could be bypassed via HTTP_PROXY or socks5/socks5h proxies using legacy IPv4 literals, NAT64, or proxy-side DNS resolution
+crates/kiri-vmm/src/qos.rs::only_the_thread_that_asks_is_raised	#1609	HVF threads asked macOS for no QoS class, so on a busy Mac most of the VM ran on the efficiency cores

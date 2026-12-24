@@ -36,6 +36,8 @@ pub use apple::*;
 pub mod hvf;
 
 #[cfg(target_os = "macos")]
+mod qos;
+#[cfg(target_os = "macos")]
 pub mod usernet;
 
 #[cfg(any(target_os = "linux", all(test, unix)))]

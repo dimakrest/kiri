@@ -60,6 +60,10 @@ pub struct Config {
     /// Enable nested virtualization (EL2 / `/dev/kvm` in the guest) on Apple
     /// Silicon M3+ / macOS 15+ (#1437).
     pub nested_virtualization: bool,
+    /// Ask macOS to keep the vCPU and device threads on the performance cores
+    /// while other programs are busy. Only the hvf backend has such threads:
+    /// Virtualization.framework runs the VM in a process of its own.
+    pub fast_cores: bool,
 }
 
 #[derive(Debug)]
@@ -348,6 +352,7 @@ impl VzVm {
                 host_loopback: cfg.host_loopback,
                 router_port: cfg.router_port,
                 nested_virtualization: cfg.nested_virtualization,
+                fast_cores: cfg.fast_cores,
             };
             match Self::start_once(attempt_cfg) {
                 Ok(vm) => return Ok(vm),

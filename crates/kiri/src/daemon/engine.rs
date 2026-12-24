@@ -790,6 +790,33 @@ pub fn nested_virtualization_unsupported_reason() -> &'static str {
     kiri_vmm::nested_virtualization_unsupported_reason()
 }
 
+/// Configured `fast_cores` from `vm.json`, if present.
+pub fn vm_fast_cores_config() -> Option<bool> {
+    resources()["fast_cores"].as_bool()
+}
+
+/// Explicit `KIRI_FAST_CORES` override from the environment, if valid.
+#[cfg(target_os = "macos")]
+pub fn fast_cores_env() -> Option<bool> {
+    std::env::var("KIRI_FAST_CORES").ok().and_then(|v| parse_bool_env(&v))
+}
+
+pub fn fast_cores_for(env: Option<&str>, configured: Option<bool>) -> bool {
+    env.and_then(parse_bool_env).or(configured).unwrap_or(true)
+}
+
+/// Whether the hvf backend's vCPU and device threads ask macOS for the
+/// performance cores (`KIRI_FAST_CORES`, else `vm.json`'s `fast_cores`, else
+/// `true`). When off, macOS moves much of the VM's work to the efficiency
+/// cores while other programs are busy.
+pub fn fast_cores() -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let env = std::env::var("KIRI_FAST_CORES").ok();
+    fast_cores_for(env.as_deref(), vm_fast_cores_config())
+}
+
 /// The most swap Settings → Resources offers, in MiB.
 pub const MAX_SWAP_MIB: u64 = 16 << 10;
 
@@ -3170,6 +3197,8 @@ pub struct Engine {
     running_hvf: std::sync::atomic::AtomicBool,
     /// Whether the running macOS VM booted with nested virtualization (`/dev/kvm`).
     nested_virtualization: std::sync::atomic::AtomicBool,
+    /// Whether the running macOS VM's threads ask for the performance cores (hvf only).
+    fast_cores: std::sync::atomic::AtomicBool,
     /// Whether the running macOS VM dynamically adjusts its memory balloon
     /// (`KIRI_NO_BALLOON`, else `vm.json`'s `balloon`, else `true`).
     balloon_enabled: std::sync::atomic::AtomicBool,
@@ -3448,6 +3477,7 @@ impl Engine {
             shared_nat: std::sync::atomic::AtomicBool::new(shared_nat()),
             running_hvf: std::sync::atomic::AtomicBool::new(kiri_vmm::hvf_active()),
             nested_virtualization: std::sync::atomic::AtomicBool::new(false),
+            fast_cores: std::sync::atomic::AtomicBool::new(false),
             balloon_enabled: std::sync::atomic::AtomicBool::new(balloon_enabled()),
             memory_min: std::sync::atomic::AtomicU64::new(memory_min_bytes(ceiling)),
             pressure_events: std::sync::atomic::AtomicU64::new(0),
@@ -3748,6 +3778,7 @@ impl Engine {
         } else {
             want_nested
         };
+        let fast_cores = active_hvf && fast_cores();
         let memory_min = memory_min_bytes(ceiling);
         self.ceiling.store(ceiling, std::sync::atomic::Ordering::Relaxed);
         self.cpus.store(cpus, std::sync::atomic::Ordering::Relaxed);
@@ -3755,6 +3786,7 @@ impl Engine {
         self.shared_nat.store(shared_nat, std::sync::atomic::Ordering::Relaxed);
         self.running_hvf.store(active_hvf, std::sync::atomic::Ordering::Relaxed);
         self.nested_virtualization.store(active_nested, std::sync::atomic::Ordering::Relaxed);
+        self.fast_cores.store(fast_cores, std::sync::atomic::Ordering::Relaxed);
         self.balloon_enabled.store(balloon, std::sync::atomic::Ordering::Relaxed);
         self.memory_min.store(memory_min, std::sync::atomic::Ordering::Relaxed);
         super::ports::set_shared_nat_active(Some(shared_nat));
@@ -3774,6 +3806,7 @@ impl Engine {
             swap_mib: Some(swap),
             nested_virtualization: Some(active_nested),
             vmm: Some(if active_hvf { "hvf" } else { "vz" }),
+            fast_cores: Some(fast_cores),
             ..Default::default()
         })
         .map_err(|e| {
@@ -4789,6 +4822,12 @@ impl Engine {
     /// Whether the running macOS VM booted with nested virtualization (`/dev/kvm`).
     pub fn nested_virtualization(&self) -> bool {
         self.nested_virtualization.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whether the running macOS VM's threads ask for the performance cores (hvf only).
+    #[cfg(target_os = "macos")]
+    pub fn fast_cores(&self) -> bool {
+        self.fast_cores.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The Mac folders and files that running containers bind-mount, as
@@ -11405,7 +11444,7 @@ mod memory_target_tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        balloon_enabled_for, boot_without_vm, swap_mib_for, MAX_SWAP_MIB, estimate_used, memory_floor, memory_headroom,
+        balloon_enabled_for, boot_without_vm, fast_cores_for, swap_mib_for, MAX_SWAP_MIB, estimate_used, memory_floor, memory_headroom,
         memory_min_bytes_for, next_memory_target, should_log_balloon, BalloonLogSnapshot, BalloonPolicy, BalloonReason,
         BalloonState, Event, LinkId, MemorySample, BALLOON_LOG_INTERVAL, BALLOON_LOG_STEP, MEMORY_DEADBAND, MEMORY_FLOOR_ACTIVE_MIN,
         MEMORY_FLOOR_IDLE, MEMORY_GROW, MEMORY_HEADROOM_MAX, MEMORY_HEADROOM_MIN, MEMORY_SHRINK_STEP, PRESSURE_CRITICAL_AVAIL,
@@ -12215,6 +12254,16 @@ mod memory_target_tests {
         assert_eq!(swap_mib_for(Some(" 0 "), None), 0);
         assert_eq!(swap_mib_for(Some("lots"), Some(2048)), 2048, "an unreadable variable is ignored");
         assert_eq!(swap_mib_for(None, Some(1 << 30)), MAX_SWAP_MIB);
+    }
+
+    #[test]
+    fn fast_cores_are_on_unless_turned_off() {
+        assert!(fast_cores_for(None, None));
+        assert!(!fast_cores_for(None, Some(false)));
+        assert!(!fast_cores_for(Some("off"), Some(true)));
+        assert!(fast_cores_for(Some("on"), Some(false)));
+        assert!(!fast_cores_for(Some("bogus"), Some(false)));
+        assert!(fast_cores_for(Some("bogus"), None));
     }
 
     /// `"balloon": false` in `vm.json` and `KIRI_NO_BALLOON=1` disable
