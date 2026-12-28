@@ -13,6 +13,7 @@ pub mod fdt;
 pub mod ffi;
 pub mod fs;
 pub mod mem;
+pub mod memview;
 pub mod net;
 pub mod rng;
 pub mod vcpu;
@@ -771,6 +772,14 @@ impl HvfVm {
             }
         }
         Some(prev)
+    }
+
+    /// Where the guest's memory is now, for diagnostics. None once the VM is gone.
+    pub fn memory_view(&self) -> Option<io::Result<memview::MemoryView>> {
+        let (mem, shared) = (self.mem.as_ref()?, self.shared.as_ref()?);
+        // The balloon's lock only for the copy: the guest waits on it.
+        let map = shared.balloon.lock().unwrap_or_else(|e| e.into_inner()).dev.balloon_map();
+        Some(memview::view(mem, &map))
     }
 
     pub fn listen(&self, port: u32, cb: ListenerCallback) -> io::Result<()> {

@@ -1406,6 +1406,11 @@ pub struct VirtioBalloon {
 }
 
 impl VirtioBalloon {
+    /// A copy of which guest pages the balloon holds, for diagnostics.
+    pub(super) fn balloon_map(&self) -> super::memview::BalloonMap {
+        self.tracker.chunks.clone()
+    }
+
     pub fn new() -> Self {
         Self { num_pages: 0, actual: 0, tracker: BalloonPageTracker::default() }
     }

@@ -328,6 +328,9 @@ fn route(req: &Request, engine: &Arc<Engine>, caller: &Caller, w: &mut UnixStrea
         ("GET", "/kiri/registries") => return reply(w, Ok(super::daemon_json::report()), 200),
         ("POST", "/kiri/registries") => return reply(w, set_registries(req, engine), 200),
         ("GET", "/kiri/resources") => return reply(w, Ok(resources(engine)), 200),
+        // Where the VM's memory is, for "why does Kiri hold this much".
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        ("GET", "/kiri/debug/memory") => return reply(w, Ok(super::memview::report(engine)), 200),
         // The containerd API's live objects, for leak checks.
         ("GET", "/kiri/debug/containerd") => return reply(w, Ok(super::containerd::debug()), 200),
         // Settings → Domains: the container-domain routers' ports.

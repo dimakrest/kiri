@@ -290,6 +290,15 @@ impl Vm {
         }
     }
 
+    /// Where the guest's memory is now, for diagnostics: only Kiri's own VM can tell.
+    #[cfg(target_arch = "aarch64")]
+    pub fn memory_view(&self) -> Option<io::Result<crate::hvf::memview::MemoryView>> {
+        match &self.0 {
+            VmBackend::Vz(_) => None,
+            VmBackend::Hvf(h) => h.memory_view(),
+        }
+    }
+
     /// Accepts guest-initiated connections on `port`, passing each one to
     /// `handler` as a stream that releases its connection when dropped.
     pub fn listen(&self, port: u32, handler: Handler) -> io::Result<()> {
