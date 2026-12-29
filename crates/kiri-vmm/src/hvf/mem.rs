@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::io;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 use super::ffi::{
@@ -44,6 +44,9 @@ pub struct GuestMemory {
     mapped: bool,
     /// Serializes `hv_vm_unmap` / host page reclaim / `hv_vm_map`.
     remap_lock: Mutex<()>,
+    /// Held for reading while a device copies to or from guest RAM, and for writing
+    /// while `free_host_pages` has a range set to no access, where a copy would crash.
+    host_access: RwLock<()>,
     /// Set once if a reclaim unmap cannot be mapped back into the guest.
     fatal: OnceLock<String>,
     pub reclaimed_bytes: AtomicU64,
@@ -115,6 +118,7 @@ impl GuestMemory {
             reclaim_mode,
             mapped: true,
             remap_lock: Mutex::new(()),
+            host_access: RwLock::new(()),
             fatal: OnceLock::new(),
             reclaimed_bytes: AtomicU64::new(0),
             reclaim_calls: AtomicU64::new(0),
@@ -144,6 +148,7 @@ impl GuestMemory {
             reclaim_mode: ReclaimMode::None,
             mapped: false,
             remap_lock: Mutex::new(()),
+            host_access: RwLock::new(()),
             fatal: OnceLock::new(),
             reclaimed_bytes: AtomicU64::new(0),
             reclaim_calls: AtomicU64::new(0),
@@ -190,6 +195,7 @@ impl GuestMemory {
         let dst = self
             .gpa_to_ptr(gpa, data.len())
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("guest write out of bounds: {gpa:#x}+{}", data.len())))?;
+        let _access = self.host_access.read().unwrap_or_else(|e| e.into_inner());
         // SAFETY: bounds checked above; `data` does not overlap guest RAM.
         unsafe { ptr::copy_nonoverlapping(data.as_ptr(), dst, data.len()) };
         Ok(())
@@ -199,6 +205,7 @@ impl GuestMemory {
         let src = self
             .gpa_to_ptr(gpa, out.len())
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("guest read out of bounds: {gpa:#x}+{}", out.len())))?;
+        let _access = self.host_access.read().unwrap_or_else(|e| e.into_inner());
         // SAFETY: bounds checked above.
         unsafe { ptr::copy_nonoverlapping(src, out.as_mut_ptr(), out.len()) };
         Ok(())
@@ -228,6 +235,31 @@ impl GuestMemory {
         let mut b = [0u8; 8];
         self.read_bytes(gpa, &mut b).ok()?;
         Some(u64::from_le_bytes(b))
+    }
+
+    /// Gives the host pages of a range the guest no longer has mapped back to macOS.
+    fn free_host_pages(&self, hva: *mut c_void, len: usize) -> bool {
+        // Call MADV_FREE one 16 KiB host page at a time: XNU's multi-page
+        // vm_object_deactivate_pages clears modified bits via the host pmap
+        // and skips pages dirtied only through the guest stage-2 pmap,
+        // whereas single-page calls clear the physical page's dirty bit.
+        let advised = advise_free_each_page(hva as usize, len, |page_addr, page_len| {
+            // SAFETY: the caller passes a page-aligned range inside guest RAM.
+            unsafe { libc::madvise(page_addr as *mut c_void, page_len, MADV_FREE) == 0 }
+        });
+        // Pages this process wrote or read for a device stay mapped here, and phys_footprint
+        // counts them until macOS needs the memory. Taking access away for a moment drops
+        // those mappings.
+        let _no_access = self.host_access.write().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: as above.
+        let dropped = unsafe { libc::mprotect(hva, len, libc::PROT_NONE) == 0 };
+        // SAFETY: as above.
+        if unsafe { libc::mprotect(hva, len, libc::PROT_READ | libc::PROT_WRITE) } != 0 {
+            let err = io::Error::last_os_error();
+            let _ = self.fatal.set(format!("failed to restore access to guest memory {hva:p}+{len:#x}: {err}"));
+            return false;
+        }
+        advised && dropped
     }
 
     fn map_back(&self, hva: *mut c_void, aligned_gpa: u64, aligned_len: usize, mode: &str) -> bool {
@@ -291,13 +323,7 @@ impl GuestMemory {
                     if hv_vm_unmap(aligned_gpa, aligned_len) != 0 {
                         false
                     } else {
-                        // Call MADV_FREE one 16 KiB host page at a time: XNU's multi-page
-                        // vm_object_deactivate_pages clears modified bits via the host pmap
-                        // and skips pages dirtied only through the guest stage-2 pmap,
-                        // whereas single-page calls clear the physical page's dirty bit.
-                        let advised = advise_free_each_page(hva as usize, aligned_len, |page_addr, page_len| {
-                            libc::madvise(page_addr as *mut c_void, page_len, MADV_FREE) == 0
-                        });
+                        let advised = self.free_host_pages(hva, aligned_len);
                         let mapped = self.map_back(hva, aligned_gpa, aligned_len, "unmap-free");
                         advised && mapped
                     }
@@ -469,5 +495,58 @@ mod tests {
         assert!(!partial);
         assert_eq!(count, 3);
         assert_eq!(DEFAULT_RECLAIM_MODE, ReclaimMode::UnmapFree);
+    }
+
+    fn phys_footprint() -> u64 {
+        // SAFETY: `info` is a plain C struct the call fills in for this process.
+        unsafe {
+            let mut info: libc::rusage_info_v2 = std::mem::zeroed();
+            let rc = libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V2, (&raw mut info).cast());
+            assert_eq!(rc, 0);
+            info.ri_phys_footprint
+        }
+    }
+
+    #[test]
+    fn freed_pages_the_host_wrote_leave_the_footprint() {
+        const LEN: usize = 256 << 20;
+        let mem = GuestMemory::new_for_test(LEN);
+        let before = phys_footprint();
+        let chunk = vec![7u8; 1 << 20];
+        for off in (0..LEN).step_by(chunk.len()) {
+            mem.write_bytes(RAM_BASE + off as u64, &chunk).unwrap();
+        }
+        assert!(phys_footprint() > before + (LEN as u64) * 3 / 4, "the writes must count first");
+        assert!(mem.free_host_pages(mem.base_ptr.cast(), LEN));
+        let after = phys_footprint();
+        assert!(after < before + (LEN as u64) / 4, "still counted after the free: {} MiB", (after - before) >> 20);
+        // The range stays usable: a guest that takes it back gets readable, writable memory.
+        mem.write_bytes(RAM_BASE, &[9; 8]).unwrap();
+        assert_eq!(mem.read_u64(RAM_BASE), Some(0x0909_0909_0909_0909));
+    }
+
+    #[test]
+    fn device_access_during_a_free_does_not_crash() {
+        const LEN: usize = 2 << 20;
+        let mem = GuestMemory::new_for_test(LEN);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            for _ in 0..3 {
+                s.spawn(|| {
+                    let mut buf = [0u8; 4096];
+                    let mut i = 0u64;
+                    while !stop.load(Ordering::Relaxed) {
+                        let gpa = RAM_BASE + (i * 4096) % LEN as u64;
+                        mem.write_bytes(gpa, &buf).unwrap();
+                        mem.read_bytes(gpa, &mut buf).unwrap();
+                        i += 1;
+                    }
+                });
+            }
+            for _ in 0..2000 {
+                assert!(mem.free_host_pages(mem.base_ptr.cast(), LEN));
+            }
+            stop.store(true, Ordering::Relaxed);
+        });
     }
 }
