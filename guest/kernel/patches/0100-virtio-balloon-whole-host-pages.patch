@@ -1,0 +1,374 @@
+virtio_balloon: give memory back in whole 16 KiB host pages
+
+The balloon hands 4 KiB pages to the Mac, which frees memory only in whole
+16 KiB pages. A page in the balloon without its three neighbours frees nothing
+there, and after a busy day that was 1.2 GB on one Mac: the balloon took any
+single free page first when it grew, and memory compaction moved balloon pages
+one by one to wherever a page was free.
+
+Take four neighbouring pages at a time while there are any, single ones as
+before when there are none. When pages came loose anyway, walk the guest's
+memory once, 10 seconds later, and exchange them for whole host pages, 1 MiB
+at a time. The balloon keeps its size. An exchange never reclaims, leaves a
+guest alone that has under 64 MiB free, and stops trying after half an hour
+without a free host page.
+
+/sys/module/virtio_balloon/parameters/host_pages switches it off (0), and
+regrouped next to it counts the pages exchanged.
+
+
+--- a/drivers/virtio/virtio_balloon.c
++++ b/drivers/virtio/virtio_balloon.c
+@@ -15,10 +15,12 @@
+ #include <linux/slab.h>
+ #include <linux/module.h>
+ #include <linux/balloon_compaction.h>
++#include <linux/memblock.h>
+ #include <linux/oom.h>
+ #include <linux/wait.h>
+ #include <linux/mm.h>
+ #include <linux/page_reporting.h>
++#include <linux/sizes.h>
+ 
+ /*
+  * Balloon device works in 4K page units.  So each page is pointed to by
+@@ -125,8 +127,50 @@
+ 	spinlock_t wakeup_lock;
+ 	bool processing_wakeup_event;
+ 	u32 wakeup_signal_mask;
++
++	/* Host pages that are only partly in the balloon, see regroup_func() */
++	struct delayed_work regroup_work;
++	/* Where the walk goes on; 0 between walks */
++	unsigned long regroup_pfn;
++	/* How often it waited here for a free host page */
++	unsigned int regroup_waits;
++	/* A page came loose since the last walk began */
++	bool regroup_wanted;
+ };
++
++/*
++ * Kiri: the balloon speaks in 4 KiB pages, but macOS frees only whole 16 KiB
++ * pages, so a page that is in the balloon without its three neighbours frees
++ * nothing on the Mac. The balloon therefore takes whole host pages when it
++ * grows, and puts those together again that memory compaction took apart: it
++ * moves balloon pages one by one, wherever a single page is free.
++ */
++#define HOST_PAGE_ORDER	2
++#define HOST_PAGE_PAGES	(1U << HOST_PAGE_ORDER)
++/* Compaction moves many pages in a row: let it get on with it first. */
++#define REGROUP_DELAY	(10 * HZ)
++/* No free host page: wait 1, 2, 4, 8 and 16 minutes, then for the next event. */
++#define REGROUP_WAIT	(60 * HZ)
++#define REGROUP_WAITS	5
++/* Leave a guest alone that has less than this free. */
++#define REGROUP_SPARE	(SZ_64M >> PAGE_SHIFT)
++/* One step looks at 128 MiB at most. */
++#define REGROUP_PAGES	(SZ_128M >> PAGE_SHIFT)
++
++static bool host_pages = true;
++module_param(host_pages, bool, 0644);
++MODULE_PARM_DESC(host_pages, "Give memory back in whole 16 KiB host pages");
++
++static unsigned long regrouped;
++module_param(regrouped, ulong, 0444);
++MODULE_PARM_DESC(regrouped, "Pages exchanged so far to complete host pages");
+ 
++static bool host_pages_wanted(void)
++{
++	return IS_ENABLED(CONFIG_ARM64_4K_PAGES) &&
++	       IS_ENABLED(CONFIG_BALLOON_COMPACTION) && READ_ONCE(host_pages);
++}
++
+ #define VIRTIO_BALLOON_WAKEUP_SIGNAL_ADJUST (1 << 0)
+ #define VIRTIO_BALLOON_WAKEUP_SIGNAL_STATS (1 << 1)
+ 
+@@ -238,10 +282,52 @@
+ 	for (i = 0; i < VIRTIO_BALLOON_PAGES_PER_PAGE; i++)
+ 		pfns[i] = cpu_to_virtio32(vb->vdev,
+ 					  page_to_balloon_pfn(page) + i);
++}
++
++/*
++ * Allocates one whole host page as single pages. Never reclaims, because the
++ * caller may hold balloon_lock, which the OOM notifier takes.
++ */
++static bool alloc_host_page(struct list_head *pages, gfp_t wake)
++{
++	struct page *page;
++	unsigned int i;
++
++	page = alloc_pages((balloon_mapping_gfp_mask() & ~__GFP_RECLAIM) |
++			   __GFP_NOMEMALLOC | __GFP_NORETRY | __GFP_NOWARN |
++			   wake, HOST_PAGE_ORDER);
++	if (!page)
++		return false;
++	split_page(page, HOST_PAGE_ORDER);
++	for (i = 0; i < HOST_PAGE_PAGES; i++)
++		balloon_page_push(pages, page + i);
++	return true;
++}
++
++static void queue_regroup(struct virtio_balloon *vb, unsigned long delay)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&vb->stop_update_lock, flags);
++	if (!vb->stop_update)
++		mod_delayed_work(system_freezable_wq, &vb->regroup_work, delay);
++	spin_unlock_irqrestore(&vb->stop_update_lock, flags);
+ }
+ 
++/* A page went into the balloon without its neighbours. Needs balloon_lock. */
++static void want_regroup(struct virtio_balloon *vb)
++{
++	if (vb->regroup_wanted || !host_pages_wanted())
++		return;
++	vb->regroup_wanted = true;
++	/* A walk that is under way, and not waiting, queues the next one itself. */
++	if (!vb->regroup_pfn || vb->regroup_waits)
++		queue_regroup(vb, REGROUP_DELAY);
++}
++
+ static unsigned int fill_balloon(struct virtio_balloon *vb, size_t num)
+ {
++	bool loose = false;
+ 	unsigned int num_allocated_pages;
+ 	unsigned int num_pfns;
+ 	struct page *page;
+@@ -252,6 +338,12 @@
+ 
+ 	for (num_pfns = 0; num_pfns < num;
+ 	     num_pfns += VIRTIO_BALLOON_PAGES_PER_PAGE) {
++		if (host_pages_wanted() && num - num_pfns >= HOST_PAGE_PAGES &&
++		    alloc_host_page(&pages, __GFP_KSWAPD_RECLAIM)) {
++			/* The loop adds the last one. */
++			num_pfns += HOST_PAGE_PAGES - 1;
++			continue;
++		}
+ 		page = balloon_page_alloc();
+ 
+ 		if (!page) {
+@@ -264,6 +356,7 @@
+ 		}
+ 
+ 		balloon_page_push(&pages, page);
++		loose = true;
+ 	}
+ 
+ 	mutex_lock(&vb->balloon_lock);
+@@ -285,6 +378,8 @@
+ 	/* Did we get any? */
+ 	if (vb->num_pfns != 0)
+ 		tell_host(vb, vb->inflate_vq);
++	if (loose)
++		want_regroup(vb);
+ 	mutex_unlock(&vb->balloon_lock);
+ 
+ 	return num_allocated_pages;
+@@ -304,6 +399,181 @@
+ 	}
+ }
+ 
++static bool in_balloon(struct virtio_balloon *vb, struct page *page)
++{
++	return PageOffline(page) &&
++	       READ_ONCE(page->private) == (unsigned long)&vb->vb_dev_info;
++}
++
++/*
++ * Takes one page off the balloon's list, unless compaction has it. The balloon
++ * is no longer the page's device then, so compaction leaves it alone.
++ */
++static bool take_page(struct virtio_balloon *vb, struct page *page)
++{
++	struct balloon_dev_info *info = &vb->vb_dev_info;
++	bool taken = false;
++
++	/* In the order of isolate_movable_ops_page(), for its reasons. */
++	if (!in_balloon(vb, page) || !get_page_unless_zero(page))
++		return false;
++	if (in_balloon(vb, page) && trylock_page(page)) {
++		spin_lock_irq(&info->pages_lock);
++		if (in_balloon(vb, page) && !PageMovableOpsIsolated(page)) {
++			list_del(&page->lru);
++			balloon_page_finalize(page);
++			taken = true;
++		}
++		spin_unlock_irq(&info->pages_lock);
++		unlock_page(page);
++	}
++	put_page(page);
++	return taken;
++}
++
++static void put_page_back(struct virtio_balloon *vb, struct page *page)
++{
++	struct balloon_dev_info *info = &vb->vb_dev_info;
++
++	lock_page(page);
++	spin_lock_irq(&info->pages_lock);
++	set_page_private(page, (unsigned long)info);
++	list_add(&page->lru, &info->pages);
++	spin_unlock_irq(&info->pages_lock);
++	unlock_page(page);
++}
++
++/*
++ * Exchanges the first pages of @loose for whole host pages, @num at most and as
++ * far as there are free ones. The balloon keeps its size: the new pages go in
++ * before the loose ones come out. Returns how many it exchanged.
++ */
++static unsigned int exchange_pages(struct virtio_balloon *vb,
++				   struct list_head *loose, unsigned int num)
++{
++	unsigned int got = 0, i;
++	struct page *page;
++	LIST_HEAD(whole);
++	LIST_HEAD(freed);
++
++	while (got < num && alloc_host_page(&whole, 0))
++		got += HOST_PAGE_PAGES;
++	if (!got)
++		return 0;
++
++	vb->num_pfns = 0;
++	while ((page = balloon_page_pop(&whole))) {
++		balloon_page_enqueue(&vb->vb_dev_info, page);
++		if (!virtio_has_feature(vb->vdev,
++					VIRTIO_BALLOON_F_DEFLATE_ON_OOM))
++			adjust_managed_page_count(page, -1);
++		set_page_pfns(vb, vb->pfns + vb->num_pfns++, page);
++	}
++	tell_host(vb, vb->inflate_vq);
++
++	vb->num_pfns = 0;
++	for (i = 0; i < got; i++) {
++		page = balloon_page_pop(loose);
++		count_vm_event(BALLOON_DEFLATE);
++		dec_node_page_state(page, NR_BALLOON_PAGES);
++		set_page_pfns(vb, vb->pfns + vb->num_pfns++, page);
++		list_add(&page->lru, &freed);
++	}
++	tell_host(vb, vb->deflate_vq);
++	release_pages_balloon(vb, &freed);
++	regrouped += got;
++	return got;
++}
++
++/*
++ * One step of the walk: exchanges one batch of loose pages. Returns false when
++ * it has to wait for free host pages, and then goes on from the same place.
++ */
++static bool regroup_step(struct virtio_balloon *vb, unsigned long end)
++{
++	unsigned long pfn = vb->regroup_pfn;
++	unsigned long stop = min(end, pfn + REGROUP_PAGES);
++	unsigned int num = 0, got, i, ours;
++	struct page *page;
++	LIST_HEAD(loose);
++
++	if (global_zone_page_state(NR_FREE_PAGES) < REGROUP_SPARE)
++		return false;
++
++	for (; pfn < stop && num <= ARRAY_SIZE(vb->pfns) - HOST_PAGE_PAGES;
++	     pfn += HOST_PAGE_PAGES) {
++		page = pfn_to_online_page(pfn);
++		if (!page)
++			continue;
++		for (i = 0, ours = 0; i < HOST_PAGE_PAGES; i++)
++			ours += in_balloon(vb, page + i);
++		if (!ours || ours == HOST_PAGE_PAGES)
++			continue;
++		for (i = 0; i < HOST_PAGE_PAGES; i++) {
++			if (take_page(vb, page + i)) {
++				list_add_tail(&page[i].lru, &loose);
++				num++;
++			}
++		}
++	}
++
++	num = round_down(num, HOST_PAGE_PAGES);
++	got = exchange_pages(vb, &loose, num);
++	/* The next batch starts with what this one left over. */
++	if (got && !list_empty(&loose))
++		pfn = ALIGN_DOWN(page_to_pfn(list_first_entry(&loose,
++							      struct page, lru)),
++				 HOST_PAGE_PAGES);
++	while ((page = balloon_page_pop(&loose)))
++		put_page_back(vb, page);
++
++	if (got || !num) {
++		vb->regroup_pfn = pfn;
++		vb->regroup_waits = 0;
++	}
++	return got == num;
++}
++
++/*
++ * Walks the guest's memory once after pages came loose. Each step is one short
++ * hold of balloon_lock, so the balloon can shrink in between.
++ */
++static void regroup_func(struct work_struct *work)
++{
++	struct virtio_balloon *vb = container_of(to_delayed_work(work),
++						 struct virtio_balloon,
++						 regroup_work);
++	unsigned long end = ALIGN_DOWN(max_pfn, HOST_PAGE_PAGES);
++
++	mutex_lock(&vb->balloon_lock);
++	if (!vb->regroup_pfn) {
++		vb->regroup_pfn = ALIGN(first_online_pgdat()->node_start_pfn,
++					HOST_PAGE_PAGES);
++		vb->regroup_wanted = false;
++	}
++
++	if (!host_pages_wanted()) {
++		vb->regroup_pfn = 0;
++		vb->regroup_waits = 0;
++		vb->regroup_wanted = false;
++	} else if (!regroup_step(vb, end)) {
++		if (vb->regroup_waits < REGROUP_WAITS) {
++			queue_regroup(vb, REGROUP_WAIT << vb->regroup_waits++);
++		} else {
++			vb->regroup_pfn = 0;
++			vb->regroup_waits = 0;
++			vb->regroup_wanted = false;
++		}
++	} else if (vb->regroup_pfn < end) {
++		queue_regroup(vb, 1);
++	} else {
++		vb->regroup_pfn = 0;
++		if (vb->regroup_wanted)
++			queue_regroup(vb, REGROUP_DELAY);
++	}
++	mutex_unlock(&vb->balloon_lock);
++}
++
+ static unsigned int leak_balloon(struct virtio_balloon *vb, size_t num)
+ {
+ 	unsigned int num_freed_pages;
+@@ -868,6 +1138,7 @@
+ 	vb->num_pfns = VIRTIO_BALLOON_PAGES_PER_PAGE;
+ 	set_page_pfns(vb, vb->pfns, page);
+ 	tell_host(vb, vb->deflate_vq);
++	want_regroup(vb);
+ 
+ 	mutex_unlock(&vb->balloon_lock);
+ 
+@@ -960,6 +1231,7 @@
+ 
+ 	INIT_WORK(&vb->update_balloon_stats_work, update_balloon_stats_func);
+ 	INIT_WORK(&vb->update_balloon_size_work, update_balloon_size_func);
++	INIT_DELAYED_WORK(&vb->regroup_work, regroup_func);
+ 	spin_lock_init(&vb->stop_update_lock);
+ 	mutex_init(&vb->balloon_lock);
+ 	init_waitqueue_head(&vb->acked);
+@@ -1137,6 +1409,7 @@
+ 	spin_unlock_irq(&vb->stop_update_lock);
+ 	cancel_work_sync(&vb->update_balloon_size_work);
+ 	cancel_work_sync(&vb->update_balloon_stats_work);
++	cancel_delayed_work_sync(&vb->regroup_work);
+ 
+ 	if (virtio_has_feature(vdev, VIRTIO_BALLOON_F_FREE_PAGE_HINT))
+ 		cancel_work_sync(&vb->report_free_page_work);
