@@ -4007,6 +4007,8 @@ impl Engine {
         *engine.retained_layers_known.lock().unwrap_or_else(|e| e.into_inner()) =
             engine.retained_layers().map(|v| v.into_iter().collect());
         engine.start_balloon();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        super::memview::start(Arc::downgrade(&engine));
         engine.start_cpu_meter();
         engine.start_sleeper();
         engine.start_clock();

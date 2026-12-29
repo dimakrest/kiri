@@ -50,6 +50,8 @@ pub(crate) mod mirror;
 pub(crate) mod http;
 mod logfile;
 mod manifests;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod memview;
 mod meta;
 mod names;
 pub mod pipedial;

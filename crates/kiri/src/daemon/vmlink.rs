@@ -1496,6 +1496,12 @@ impl VmLink {
         self._vm.lock().unwrap_or_else(|e| e.into_inner()).set_memory_target(bytes)
     }
 
+    /// Where the guest's memory is now, for diagnostics.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub fn memory_view(&self) -> Option<io::Result<kiri_vmm::hvf::memview::MemoryView>> {
+        self._vm.lock().unwrap_or_else(|e| e.into_inner()).memory_view()
+    }
+
     /// Accepts guest-initiated streams on `port`.
     pub fn listen(&self, port: u32, handler: kiri_vmm::Handler) -> io::Result<()> {
         self._vm.lock().unwrap_or_else(|e| e.into_inner()).listen(port, handler)
